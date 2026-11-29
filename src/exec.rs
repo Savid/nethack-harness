@@ -514,8 +514,15 @@ impl Executor {
         io.outcome.steps = 1;
         self.notices(io)?;
         let view = io.term.view();
+        // The position prompt the `;` opened goes on to its cursor keys whatever phase the screen reads as. Where a
+        // level's top map row is solid water, as on Gehennom's swamp levels, the message line reads as running into
+        // it, the hero's row as the message's, and the view as a text prompt: returned from here, the farlook left
+        // the prompt open, and the next action's keys landed in it (run_e0ecaa66, 29 Nov: "Unknown direction: 's'"
+        // ten calls running). An Escape from the caller could not hold, as every action's look farlooked again.
+        let getpos = view.getpos && !view.more && !view.menu;
         match view.phase() {
             Phase::Position => {}
+            _ if getpos => {}
             Phase::Play => return Ok(Stop::NoEffect),
             _ => return Ok(settled(view)),
         }
@@ -2331,6 +2338,29 @@ mod tests {
             assert_eq!(sent(&term), [";"]);
             assert_eq!((outcome.stop, outcome.steps), (stop, 1));
         }
+    }
+
+    #[test]
+    fn a_farlook_whose_position_prompt_reads_as_text_goes_on_to_its_cursor_keys() {
+        // The cursor on the message line, as where a level's solid top row of water runs the message into the
+        // hero's row: the screen reads as a text prompt, and the farlook must not leave it open.
+        let before = room(3, 12, 400, "", Some(4));
+        let misread = view(
+            &room_lines(3, 12, 400, "Pick a monster, object or location.", Some(4)),
+            0,
+            36,
+        );
+        assert_eq!(misread.phase(), Phase::Text);
+        assert!(misread.getpos);
+        let (mut term, mut memory) = start(vec![
+            before.clone(),
+            misread,
+            room(3, 12, 400, "d  a jackal (jackal)", Some(4)),
+        ]);
+        let outcome =
+            Executor::default().run(&mut term, &mut memory, &farlook(&before, Pos::new(2, 4)));
+        assert_eq!(sent(&term), [";", "@l."]);
+        assert_eq!(outcome.stop, Stop::Completed);
     }
 
     #[test]
