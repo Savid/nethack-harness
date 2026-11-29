@@ -288,8 +288,9 @@ fn send_latency() {
         "send of one key that redraws the screen, with the look around after it: median {median:.0} us, \
          p99 {p99:.0} us; {requests} terminal requests per send"
     );
-    // One read of the screen, the key, and the look underfoot and farlooks the new turn calls for.
-    assert!(requests <= 5, "{requests} terminal requests per send");
+    // One read of the screen, the key, and the look underfoot and farlooks the new turn calls for, and the
+    // Escape that closes a farlook's `;` the screen reads as play (2.6.6).
+    assert!(requests <= 6, "{requests} terminal requests per send");
     ask(&socket, "{\"cmd\":\"stop\"}\n");
     let _ = daemon.wait();
 }
