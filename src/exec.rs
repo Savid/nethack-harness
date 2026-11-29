@@ -520,10 +520,17 @@ impl Executor {
         // the prompt open, and the next action's keys landed in it (run_e0ecaa66, 29 Nov: "Unknown direction: 's'"
         // ten calls running). An Escape from the caller could not hold, as every action's look farlooked again.
         let getpos = view.getpos && !view.more && !view.menu;
+        // Read as anything else, the `;` is closed with an Escape before the farlook returns, which a play screen
+        // ignores: on run_33f753b2's Dlvl 46 (29 Nov) the view after `;` still read as play, the farlook returned
+        // with nothing sent, and the game's position prompt took the next action's keys, "Unknown direction: 's'",
+        // for twenty calls.
         match view.phase() {
             Phase::Position => {}
             _ if getpos => {}
-            Phase::Play => return Ok(Stop::NoEffect),
+            Phase::Play => {
+                self.send(io, &[ESCAPE])?;
+                return Ok(Stop::NoEffect);
+            }
             _ => return Ok(settled(view)),
         }
         self.send(io, &action.keys)?;
@@ -2324,18 +2331,25 @@ mod tests {
     #[test]
     fn a_farlook_the_game_does_not_take_gets_no_cursor_keys() {
         let before = room(3, 12, 400, "", Some(4));
+        // A play screen after `;` is closed with an Escape all the same: it may be a position prompt the screen
+        // has not shown yet.
         let cases = [
             (
                 room(3, 12, 400, "You cannot see there.", Some(4)),
                 Stop::NoEffect,
+                vec![";", "\u{1b}"],
             ),
-            (asking("Really kick your pony? [yn] (n)"), Stop::Prompt),
+            (
+                asking("Really kick your pony? [yn] (n)"),
+                Stop::Prompt,
+                vec![";"],
+            ),
         ];
-        for (rejected, stop) in cases {
+        for (rejected, stop, keys) in cases {
             let (mut term, mut memory) = start(vec![before.clone(), rejected, at(3, 401)]);
             let outcome =
                 Executor::default().run(&mut term, &mut memory, &farlook(&before, Pos::new(2, 4)));
-            assert_eq!(sent(&term), [";"]);
+            assert_eq!(sent(&term), keys);
             assert_eq!((outcome.stop, outcome.steps), (stop, 1));
         }
     }
