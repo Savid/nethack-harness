@@ -352,6 +352,7 @@ impl Renderer {
         let mut text = String::with_capacity(4096);
         let status = &view.status;
         let mut facts = Facts {
+            harness: env!("CARGO_PKG_VERSION"),
             dlvl: status.dlvl,
             turn: status.turn,
             hp: status.hp,

@@ -303,6 +303,8 @@ impl Reply {
 /// The machine form of a view; the README describes each field.
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Facts {
+    /// The nethack-harness release that wrote this reply, so a reader knows which binary served it.
+    pub harness: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dlvl: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]

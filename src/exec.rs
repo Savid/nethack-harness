@@ -7,7 +7,7 @@ use crate::glyphs::{Base, is_monster};
 use crate::level::{Level, Paths};
 use crate::link::{LinkError, Terminal};
 use crate::observe::{Entity, EntityKind, LookSource, Memory};
-use crate::screen::{MenuEntry, Phase, Status, View, strip_more};
+use crate::screen::{MenuEntry, POSITION_PROMPTS, Phase, Status, View, strip_more};
 use crate::types::{
     Answered, MAP_BOTTOM, MAP_SQUARES, MAP_TOP, NoTime, NoTimeWhy, Pos, SquareSet, escape_key,
 };
@@ -543,6 +543,21 @@ impl Executor {
             self.send(io, &[ESCAPE])?;
             return Ok(Stop::Prompt);
         }
+        // The position prompt still the last thing on the message line, though the screen reads as something else:
+        // with the hero near the top of the map, its row read as the message's, the view after the pick read as a
+        // text prompt and the farlook returned with the game still positioning, so every action's look farlooked
+        // and left it open again, and the caller's Escapes and keys landed in it (run_4a3251ca's Dlvl 46, 30 Nov:
+        // "Pick a monster, object or location." after each Escape, then "Unknown direction: 'v'"). It is closed
+        // here, and the reply says so.
+        if let Some(prompt) = left_open(io.term.view()) {
+            self.send(io, &[ESCAPE])?;
+            io.outcome.answered.push(Answered {
+                prompt,
+                key: "\\e (the farlook closed the position prompt its `;` left open)".to_owned(),
+                text_entry: false,
+            });
+            return Ok(Stop::Prompt);
+        }
         Ok(settled(io.term.view()))
     }
 
@@ -961,6 +976,19 @@ fn untimed(io: &mut Io, prior: u64, prior_turn: Option<u32>, written: usize) {
 }
 
 /// How an action ends on `view` once its keys are done: the game ended, a prompt is open, or it completed.
+/// The position prompt `view`'s message line ends on, a farlook's `;` left open: a `Pick a ...` or the like with no
+/// later message after it, as a description printed after the pick would be; `None` otherwise or past a page or menu.
+fn left_open(view: &View) -> Option<String> {
+    if !view.getpos || view.more || view.menu {
+        return None;
+    }
+    let msg = strip_more(&view.msg).trim();
+    let at = POSITION_PROMPTS.iter().filter_map(|p| msg.rfind(p)).max()?;
+    let rest = &msg[at..];
+    // A message the game wrote after the prompt shares its line two spaces on.
+    (!rest.contains("  ")).then(|| rest.to_owned())
+}
+
 fn settled(view: &View) -> Stop {
     if view.ended {
         Stop::GameOver
@@ -2375,6 +2403,34 @@ mod tests {
             Executor::default().run(&mut term, &mut memory, &farlook(&before, Pos::new(2, 4)));
         assert_eq!(sent(&term), [";", "@l."]);
         assert_eq!(outcome.stop, Stop::Completed);
+    }
+
+    #[test]
+    fn a_farlook_whose_prompt_reads_as_text_after_its_pick_is_closed_and_says_so() {
+        // After the cursor keys the position prompt is still the message line's last word, the screen reading as a
+        // text prompt: it is closed with an Escape and answered for, where it was left open for the next action.
+        let before = room(3, 12, 400, "", Some(4));
+        let misread = view(
+            &room_lines(3, 12, 400, "Pick a monster, object or location.", Some(4)),
+            0,
+            36,
+        );
+        assert_ne!(misread.phase(), Phase::Position);
+        let (mut term, mut memory) = start(vec![before.clone(), misread.clone(), misread, before.clone()]);
+        let outcome =
+            Executor::default().run(&mut term, &mut memory, &farlook(&before, Pos::new(2, 4)));
+        assert_eq!(sent(&term), [";", "@l.", "\u{1b}"]);
+        assert_eq!(outcome.stop, Stop::Prompt);
+        assert_eq!(outcome.answered.len(), 1);
+        assert_eq!(outcome.answered[0].prompt, "Pick a monster, object or location.");
+        assert!(outcome.answered[0].key.contains("closed the position prompt"));
+        // A description the pick printed after the prompt on the same line is no open prompt.
+        let described = view(
+            &room_lines(3, 12, 400, "Pick a monster, object or location.  d  a jackal (jackal)", Some(4)),
+            0,
+            36,
+        );
+        assert_eq!(left_open(&described), None);
     }
 
     #[test]
