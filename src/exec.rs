@@ -2416,17 +2416,35 @@ mod tests {
             36,
         );
         assert_ne!(misread.phase(), Phase::Position);
-        let (mut term, mut memory) = start(vec![before.clone(), misread.clone(), misread, before.clone()]);
+        let (mut term, mut memory) = start(vec![
+            before.clone(),
+            misread.clone(),
+            misread,
+            before.clone(),
+        ]);
         let outcome =
             Executor::default().run(&mut term, &mut memory, &farlook(&before, Pos::new(2, 4)));
         assert_eq!(sent(&term), [";", "@l.", "\u{1b}"]);
         assert_eq!(outcome.stop, Stop::Prompt);
         assert_eq!(outcome.answered.len(), 1);
-        assert_eq!(outcome.answered[0].prompt, "Pick a monster, object or location.");
-        assert!(outcome.answered[0].key.contains("closed the position prompt"));
+        assert_eq!(
+            outcome.answered[0].prompt,
+            "Pick a monster, object or location."
+        );
+        assert!(
+            outcome.answered[0]
+                .key
+                .contains("closed the position prompt")
+        );
         // A description the pick printed after the prompt on the same line is no open prompt.
         let described = view(
-            &room_lines(3, 12, 400, "Pick a monster, object or location.  d  a jackal (jackal)", Some(4)),
+            &room_lines(
+                3,
+                12,
+                400,
+                "Pick a monster, object or location.  d  a jackal (jackal)",
+                Some(4),
+            ),
             0,
             36,
         );
