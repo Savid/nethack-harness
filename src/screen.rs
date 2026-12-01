@@ -139,7 +139,7 @@ const DIRECTION_PROMPTS: [&str; 3] = ["in what direction", "which direction", "o
 
 /// Messages that open a cursor-positioning prompt.
 #[rustfmt::skip]
-const POSITION_PROMPTS: [&str; 5] = [
+pub(crate) const POSITION_PROMPTS: [&str; 5] = [
     "Where do you want to travel", "Where do you want to cast the spell", "For instructions type a '?", "Pick a ",
     "Move cursor to ",
 ];

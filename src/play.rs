@@ -1308,7 +1308,8 @@ mod tests {
             &reply.text,
             "monsters: d tame little dog (looked T:1) 32,5 adjacent k; d 37,6 5 away"
         ));
-        assert_eq!(sent(&play)[5..], [";"]);
+        // The farlook the game showed no prompt for is closed with an Escape all the same.
+        assert_eq!(sent(&play)[5..], [";", "\u{1b}"]);
         let jackal = Pos::new(6, 37);
         let inspection = Inspection {
             description: "jackal".to_owned(),
