@@ -151,9 +151,10 @@ of 80 colours, each character the game's colour number for the square above it a
 
 The digit under a space is not read. A told square is remembered as if the screen had drawn that symbol in that
 colour, and the harness alone decides what it is and whether a route may enter it, exactly as for a square it
-observed. Only a square with nothing remembered on it is learned: one the screen has shown, or one told before,
-stays as it is, and a monster letter, an `I` or a warning digit tells nothing about its square. The reply counts
-the squares learned.
+observed. Only a square with no terrain remembered on it is learned: one the screen has shown terrain on, or one
+told before, stays as it is, and a monster letter, an `I` or a warning digit tells nothing about its square. A square
+the screen has shown only an object on is learned too, its terrain under the object, unless the told symbol is
+itself an object. The reply counts the squares learned.
 
 Told squares differ from observed ones in these ways only:
 
@@ -162,7 +163,7 @@ Told squares differ from observed ones in these ways only:
 - A feature remembered only from a told square is listed under `seen:` with `(told)`, and is left out of
   `stairs_up` and `stairs_down`. A told object only makes its square one a route may enter; it is not listed.
 - Once the screen shows a told square, or the hero stands on it, what was told is forgotten and what is observed
-  takes its place.
+  takes its place, unless the screen shows an object there: the object covers what was told, which stands.
 - A `go` walk counts the steps that entered told squares. A told square the screen shows as it was told is no
   change of terrain to the walk; one it shows otherwise is judged like any other change. A step the game refuses
   onto a told square is remembered like any refused step.

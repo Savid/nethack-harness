@@ -1744,6 +1744,36 @@ mod tests {
     }
 
     #[test]
+    fn stairs_told_under_an_object_shown_at_first_sight_are_a_go_target() {
+        let room = |x: u8, row: &str| at_turn("", &["", row], 2, x, 397 + u32::from(x));
+        let mut play = play(vec![room(3, "   @..[")]);
+        assert!(
+            play.go(">", Ground::Dry, None, &SquareSet::new())
+                .text
+                .starts_with("no remembered '>'")
+        );
+        let rows: Vec<String> = (0..MAP_ROWS)
+            .map(|r| format!("{:<80}", if r == 1 { "      >" } else { "" }))
+            .collect();
+        let reply = play.learn(&rows, &vec!["7".repeat(COLS); MAP_ROWS]);
+        assert_eq!(reply.text, "learned 1 square");
+        assert!(has_line(
+            &play.look().text,
+            "seen: > down stairs 6,2 (3) (told)"
+        ));
+        play.term
+            .views
+            .extend([room(4, "   .@.["), room(5, "   ..@["), room(6, "   ...@")]);
+        let reply = play.go(">", Ground::Dry, None, &SquareSet::new());
+        assert_eq!(
+            reply.text.lines().next(),
+            Some("go >: 3 steps, 1 told, 3 turns, now at 6,2; done"),
+            "{}",
+            reply.text
+        );
+    }
+
+    #[test]
     fn told_squares_are_walked_and_marked_but_leave_the_map_and_the_frontier_as_shown() {
         let corridor = |x: u8, row: &str| at_turn("", &["", row], 2, x, 397 + u32::from(x));
         let start = || vec![corridor(3, "   @##")];

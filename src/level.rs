@@ -328,8 +328,13 @@ impl Level {
                 continue;
             }
             self.seen.insert(p);
-            self.forget_told(p);
             let plus = (ch == '+').then(|| plus_kind(view, Some(self), p));
+            // An object drawn on a told square covers what was told of it, which stands.
+            let covers =
+                is_item(ch) || statue || matches!(plus, Some(Plus::Object | Plus::DoorOrObject));
+            if !(covers && self.told.contains(p)) {
+                self.forget_told(p);
+            }
             self.remember_square(p, ch, colour, plus, statue);
         }
         if let Some(hero) = view.hero
@@ -346,9 +351,10 @@ impl Level {
     }
 
     /// Takes in the squares the caller tells of: `told(p)` is the glyph and colour it gives for `p`, `None` where
-    /// it tells nothing. A square is learned only where nothing is remembered; it is decoded as `observe` decodes a
-    /// square on screen, so a monster, an `I` or a warning tells nothing of its square, and it is marked told, not
-    /// seen. Returns how many squares were learned.
+    /// it tells nothing. A square is learned only where no terrain is remembered, under an object the screen
+    /// showed too; it is decoded as `observe` decodes a square on screen, so a monster, an `I` or a warning tells
+    /// nothing of its square, nor an object of one already known to hold one, and it is marked told, not seen.
+    /// Returns how many squares were learned.
     pub fn learn(&mut self, told: impl Fn(Pos) -> Option<(char, Shade)>) -> u32 {
         let mut learned = 0;
         for i in 0..MAP_SQUARES {
@@ -357,7 +363,7 @@ impl Level {
                 continue;
             };
             if self.terrain[i] != '\0'
-                || self.object_squares.contains(p)
+                || self.object_squares.contains(p) && (is_item(ch) || ch == '+')
                 || self.told.contains(p)
                 || is_monster(ch)
                 || is_warning(ch, colour)
@@ -1002,6 +1008,28 @@ mod tests {
         level.frontier_targets(&paths, &mut edges);
         assert_eq!(edges, shown);
         assert!(level.continuations(at(2, 4), &SquareSet::new()).is_empty());
+    }
+
+    #[test]
+    fn terrain_told_under_an_object_stands_while_the_object_covers_it() {
+        // Down stairs under a plate mail seen at first sight: the screen shows only the object.
+        let mut level = observed(&map(&["", "   @..["]), 2, 3);
+        assert!(level.object_squares.contains(at(2, 6)) && level.terrain(at(2, 6)).is_none());
+        // An object told of an object square tells nothing; its terrain does.
+        assert_eq!(tell(&mut level, &["", "      )"]), 0);
+        assert_eq!(tell(&mut level, &["", "      >"]), 1);
+        assert_eq!(level.terrain(at(2, 6)), Some('>'));
+        // The object still drawn there leaves the stairs told.
+        visit(&mut level, &map(&["", "   .@.["]), 2, 4, 401);
+        assert_eq!(level.terrain(at(2, 6)), Some('>'));
+        assert_eq!(
+            route(&level, at(2, 4), at(2, 6), &[]),
+            Some(vec![at(2, 5), at(2, 6)])
+        );
+        // Once the screen shows the square's own terrain, that replaces what was told.
+        visit(&mut level, &map(&["", "   .@.."]), 2, 4, 402);
+        assert_eq!(level.terrain(at(2, 6)), Some('.'));
+        assert!(!level.told.contains(at(2, 6)));
     }
 
     #[test]
