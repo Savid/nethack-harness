@@ -1130,9 +1130,11 @@ pub fn farlook(view: &View, target: Pos) -> Action {
     farlook
 }
 
-/// Up to `count` searches in place.
+/// Up to `count` searches in place. The `m` prefix forces each one: a plain search where the game has already
+/// found a monster is refused with "You already found a monster.  Use 'm' prefix to force another search.", and
+/// a refused search passes no game time, so a counted rest spends its whole count at one turn.
 pub fn search(count: u32) -> Action {
-    action(Kind::Search, b"s", count, None)
+    action(Kind::Search, b"ms", count, None)
 }
 
 pub fn look_here() -> Action {
@@ -1795,7 +1797,7 @@ mod tests {
         let (mut term, mut memory) = start(views);
         let outcome = Executor::default().run(&mut term, &mut memory, &search(4));
         assert_eq!((outcome.stop, outcome.steps), (Stop::Completed, 4));
-        assert_eq!(sent(&term), ["s", "s", "s", "s"]);
+        assert_eq!(sent(&term), ["ms", "ms", "ms", "ms"]);
     }
 
     #[test]
@@ -1808,7 +1810,7 @@ mod tests {
             ];
             let (mut term, mut memory) = start(views);
             let outcome = Executor::default().run(&mut term, &mut memory, &search(8));
-            assert_eq!(sent(&term), ["s"]);
+            assert_eq!(sent(&term), ["ms"]);
             assert_eq!((outcome.stop, outcome.changed), (Stop::Changed, field));
         }
     }
@@ -2029,12 +2031,12 @@ mod tests {
             (
                 vec![asking("Really attack the gnome? [yn] (n)")],
                 Stop::Prompt,
-                &["s"][..],
+                &["ms"][..],
             ),
             (
                 vec![asking("Goodbye Hero the Wizard...--More--"), score_list()],
                 Stop::GameOver,
-                &["s", " "][..],
+                &["ms", " "][..],
             ),
         ];
         for (frames, stop, keys) in cases {
@@ -2539,7 +2541,7 @@ mod tests {
             score_list(),
         ]);
         let outcome = Executor::default().run(&mut term, &mut memory, &search(5));
-        assert_eq!(sent(&term), ["s", " ", "n", "n", " ", " "]);
+        assert_eq!(sent(&term), ["ms", " ", "n", "n", " ", " "]);
         assert_eq!(outcome.stop, Stop::GameOver);
         assert_eq!(
             outcome.answered,
