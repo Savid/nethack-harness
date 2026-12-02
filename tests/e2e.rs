@@ -197,7 +197,7 @@ const SPLASH: &[u8] = b"\x1b[?1049h\x1b[H\x1b[2J\x1b[5;1HNetHack, Copyright 1985
 fn searches(turn: u32) -> Responder {
     let mut turn = turn;
     Box::new(move |input: &[u8]| {
-        if input != b"s" {
+        if input != b"s" && input != b"ms" {
             return Step::Output(Vec::new());
         }
         turn += 1;
@@ -788,9 +788,11 @@ impl MiniGame {
         let prefixed = std::mem::replace(&mut self.prefixed, key == b'm');
         match key {
             b'm' | 0x12 | 0x1b => {}
-            b's' if self.jackal.is_some_and(|(x, y)| {
-                x.abs_diff(self.hero.0) <= 1 && y.abs_diff(self.hero.1) <= 1
-            }) =>
+            // A plain search beside a monster is refused and passes no turn; the `m` prefix forces it through.
+            b's' if !prefixed
+                && self.jackal.is_some_and(|(x, y)| {
+                    x.abs_diff(self.hero.0) <= 1 && y.abs_diff(self.hero.1) <= 1
+                }) =>
             {
                 if self.said != ALREADY_FOUND {
                     self.message = ALREADY_FOUND.to_owned();
@@ -1125,7 +1127,7 @@ fn rest_searches_and_stops_short_when_a_monster_arrives() {
     assert!(stopped.contains("27,4"), "{stopped}");
     assert_eq!(facts["monsters"][0]["glyph"], "d");
     assert_eq!(facts["monsters"][0]["name"], "jackal");
-    let searches = server.inputs().iter().filter(|keys| *keys == b"s").count();
+    let searches = server.inputs().iter().filter(|keys| *keys == b"ms").count();
     assert_eq!(searches, 3);
 }
 
@@ -1156,51 +1158,20 @@ fn a_rest_says_which_searches_took_no_time_and_what_the_screen_showed() {
     drop(session);
     drop(server);
 
-    // With the jackal next to the hero the game refuses the search, then shows nothing for a repeat.
-    let dir = scratch("e2e-rest-refused");
+    // Beside the jackal the search is forced through: a plain one is refused with "You already found a
+    // monster.", which passes no game time, so every search a rest sends carries the `m` prefix.
+    let dir = scratch("e2e-rest-beside");
     let server = serve_game(&dir, MiniGame::cornered());
     let session = Session::new(&dir, server.path());
     assert_eq!(code(&session.run(&["look"])), 0);
     let looked = server.inputs().len();
-    let refused = session.run(&["rest", "5"]);
-    assert_eq!(
-        code(&refused),
-        1,
-        "{}{}",
-        stdout(&refused),
-        stderr(&refused)
-    );
-    let text = stdout(&refused);
-    assert_eq!(
-        text.lines().next(),
-        Some(
-            "rest 5: 1 search, 0 turns, 1 took no time (the game said \"You already found a monster.  Use \
-             'm' prefix to force another search.\"); stopped: no time passed; beside the hero: d jackal 23,4"
-        ),
-        "{text}"
-    );
-    let again = session.run(&["--json", "rest", "5"]);
-    assert_eq!(code(&again), 1, "{}{}", stdout(&again), stderr(&again));
-    let reply: serde_json::Value = serde_json::from_slice(&again.stdout).unwrap();
-    assert_eq!(
-        reply["text"].as_str().and_then(|text| text.lines().next()),
-        Some(
-            "rest 5: 4 searches, 0 turns, 4 took no time (1 turn counter unchanged, no message or prompt; \
-             3 screen unchanged); stopped: no time passed; beside the hero: d jackal 23,4"
-        )
-    );
+    let rested = session.run(&["--json", "rest", "5"]);
+    assert_eq!(code(&rested), 0, "{}{}", stdout(&rested), stderr(&rested));
+    let reply: serde_json::Value = serde_json::from_slice(&rested.stdout).unwrap();
     let report = &reply["facts"]["report"];
-    assert_eq!(report["no_time"], 4);
-    assert_eq!(
-        report["no_time_why"],
-        serde_json::json!([
-            {"searches": 1, "why": "turn counter unchanged"},
-            {"searches": 3, "why": "screen unchanged"}
-        ])
-    );
-    assert_eq!(reply["facts"]["msgs"], serde_json::json!([]));
-    // The two rests sent five searches and nothing else.
-    assert_eq!(server.inputs()[looked..], vec![b"s".to_vec(); 5]);
+    assert_eq!(report["steps"], 5);
+    assert_eq!(report["no_time"], 0);
+    assert_eq!(server.inputs()[looked..], vec![b"ms".to_vec(); 5]);
 }
 
 #[test]
@@ -1216,7 +1187,7 @@ fn a_rest_with_a_near_radius_stops_only_for_a_monster_within_it() {
     assert_eq!(facts["report"]["done"], true);
     assert_eq!(facts["report"]["steps"], 20);
     assert_eq!(facts["monsters"][0]["dist"], 5);
-    let searches = server.inputs().iter().filter(|keys| *keys == b"s").count();
+    let searches = server.inputs().iter().filter(|keys| *keys == b"ms").count();
     assert_eq!(searches, 20);
     drop(session);
     drop(server);
@@ -1236,7 +1207,7 @@ fn a_rest_with_a_near_radius_stops_only_for_a_monster_within_it() {
              (d 24,4, 2 away)"
         )
     );
-    let searches = server.inputs().iter().filter(|keys| *keys == b"s").count();
+    let searches = server.inputs().iter().filter(|keys| *keys == b"ms").count();
     assert_eq!(searches, 3);
 }
 
