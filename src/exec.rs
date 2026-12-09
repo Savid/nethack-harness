@@ -459,7 +459,10 @@ impl Executor {
             let mut end = i + 1;
             if question(view) {
                 let prompt = strip_more(&view.msg).trim();
-                if guard.iter().any(|text| prompt.contains(text.as_str())) {
+                // A guard keeps a choice from being answered yes; `n` and escape decline it and still go, or a
+                // prompt left open by the guard could never be closed again.
+                let declines = phase == Phase::Choice && matches!(keys[i], b'n' | ESCAPE);
+                if !declines && guard.iter().any(|text| prompt.contains(text.as_str())) {
                     return Ok(Stop::Guarded {
                         prompt: prompt.to_owned(),
                         unsent: (keys.len() - i) as u32,
