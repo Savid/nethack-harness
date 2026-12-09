@@ -403,6 +403,14 @@ impl Level {
             return;
         }
         self.object_squares.remove(p);
+        // A gray `#` drawn over remembered floor, liquid or a trap is a cloud passing over it: no corridor replaces
+        // them, and the terrain under the cloud stays what it was.
+        if ch == '#'
+            && !matches!(colour.base, Base::Green | Base::Cyan)
+            && matches!(self.terrain[i], '.' | '}' | '^')
+        {
+            return;
+        }
         let floor = is_floor_engraving(ch, colour);
         if ch != '^' && self.terrain[i] == '^' {
             self.forget_trap(p);
@@ -506,13 +514,23 @@ impl Level {
     }
 
     /// Whether the game checks the remembered terrain at `p` before a plain move enters it: water, lava, a trap,
-    /// or a coloured `#` such as a gas cloud.
+    /// a coloured `#` such as a gas cloud, or a gray `#` beside remembered floor. A gray cloud draws as a corridor
+    /// does, and a corridor square is never beside a room's floor but through a doorway, so there it may be a cloud
+    /// over lava never seen uncovered.
     pub fn guarded(&self, p: Pos) -> bool {
         match self.terrain(p) {
             Some('}' | '^') => true,
-            Some('#') => !self.corridor(p),
+            Some('#') => !self.corridor(p) || self.beside_floor(p),
             _ => false,
         }
+    }
+
+    /// Whether a square orthogonally beside `p` is floor the screen showed, not floor assumed under the hero.
+    fn beside_floor(&self, p: Pos) -> bool {
+        [(-1, 0), (1, 0), (0, -1), (0, 1)]
+            .into_iter()
+            .filter_map(|(dy, dx)| p.step(dy, dx))
+            .any(|q| self.terrain(q) == Some('.') && !self.inferred_floor.contains(q))
     }
 
     /// Whether `p` is remembered water: a `}` in the colour the game draws water in.
@@ -1045,6 +1063,21 @@ mod tests {
         assert_eq!(tell(&mut level, &["", "     .."]), 0);
         visit(&mut level, &map(&["", "   #.#@"]), 2, 6, 402);
         assert!(!level.told.contains(at(2, 6)) && level.inferred_floor.contains(at(2, 6)));
+    }
+
+    #[test]
+    fn a_gray_cloud_beside_floor_or_over_lava_is_guarded() {
+        // A cloud drawn over a square never seen uncovered, floor north and south of it: a corridor square is never
+        // beside a room's floor, so the cloud may hide lava, and a plain move lets the game check the square.
+        let level = observed(&map(&["", "   ...", "   .#.", "   @.."]), 4, 3);
+        assert!(level.corridor(at(3, 4)) && level.guarded(at(3, 4)));
+        // Lava remembered, then a cloud over it: still lava, and guarded.
+        let mut g = map(&["", "   @.}"]);
+        paint(&mut g, 2, 5, Colour::Red, false);
+        let mut level = observed(&g, 2, 3);
+        assert!(level.lava(at(2, 5)));
+        visit(&mut level, &map(&["", "   @.#"]), 2, 3, 401);
+        assert!(level.lava(at(2, 5)) && level.guarded(at(2, 5)));
     }
 
     #[test]
