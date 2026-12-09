@@ -468,11 +468,14 @@ fn continues(line: &str, row: &str) -> bool {
 
 /// Whether `row`, screen row `r`, ends a prompt split from `line` above it whatever its first word: the game
 /// splits a long prompt at a space and waits with the cursor just after its text, as after `?*] ` when an object
-/// prompt's letters push its `[… or ?*]` onto the next row, which would otherwise read as map.
+/// prompt's letters push its `[… or ?*]` onto the next row, which would otherwise read as map. The row closes the
+/// prompt's bracket; a menu's footer, which the cursor also waits after, ends a window instead.
 fn prompt_continues(line: &str, row: &str, cursor: Pos, r: usize) -> bool {
     let first = row.split(' ').next().unwrap_or("");
     let end = row.trim_end().chars().count();
     usize::from(cursor.y) == r
+        && row.contains(']')
+        && footer(row).is_none()
         && !line.is_empty()
         && !first.is_empty()
         && line.chars().count() + 1 + first.chars().count() > 79
@@ -980,9 +983,25 @@ mod tests {
         let v = testkit::view(&scr(first, &["?*] m", " ---- ", " |.@.| "]), 1, 5);
         assert_eq!(v.message_rows, 2);
         assert!(v.hero.is_none());
-        // With the cursor on the hero, the same symbols on the row below a long message are map.
-        let v = testkit::view(&scr(first, &["?*]", " ---- ", " |.@.| "]), 3, 3);
+        // With the cursor on the hero, a row below a long message is map.
+        let v = testkit::view(&scr(first, &["}}}}}}}}}}@", " ---- "]), 1, 10);
         assert_eq!(v.message_rows, 1);
+        assert_eq!(v.hero, Some(Pos::new(1, 10)));
+        // A corner menu's `(end)` on row 1, the cursor after it, closes a window over the map's column 0.
+        let entry = format!(
+            "{:34}{}",
+            "", "a - an uncursed +0 wakizashi (weapon in hand)"
+        );
+        let end = format!("{:34}{}", "]----", "(end)");
+        let v = testkit::view(&scr(&entry, &[&end, " |.@.| "]), 1, 39);
+        assert_eq!(v.message_rows, 1);
+        assert_eq!(v.phase(), Phase::Menu);
+        // A travel cursor parked just past a run of map on row 1 still targets.
+        let travel =
+            "Where do you want to travel to?  (For instructions type a ?)  Pick an object.";
+        let v = testkit::view(&scr(travel, &[&"-".repeat(25), " |.@.| "]), 1, 25);
+        assert_eq!(v.message_rows, 1);
+        assert_eq!(v.phase(), Phase::Position);
     }
 
     #[test]
