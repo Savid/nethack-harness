@@ -241,7 +241,16 @@ impl Routes {
     /// names squares the harness cannot know to keep out of: a monster's reach, a row of trap doors, a crowded
     /// stair. Searched afresh each call, since the caller may name different squares each time.
     pub fn avoiding(&mut self, memory: &Memory, goal: Pos, avoid: &SquareSet) -> Option<&Paths> {
-        if avoid.is_empty() || avoid.contains(goal) {
+        if avoid.contains(goal) {
+            return None;
+        }
+        self.around(memory, avoid)
+    }
+
+    /// The routes of the last search from the hero around every square of `avoid` as well as around the monsters,
+    /// or `None` when `avoid` is empty or no level or hero is known.
+    pub fn around(&mut self, memory: &Memory, avoid: &SquareSet) -> Option<&Paths> {
+        if avoid.is_empty() {
             return None;
         }
         let (level, hero) = (memory.current()?, self.hero?);
@@ -252,6 +261,11 @@ impl Routes {
         let (ground, squares) = (self.ground, self.squares);
         level.paths(hero, &occupied, ground, squares, &mut self.avoided);
         Some(&self.avoided)
+    }
+
+    /// The routes of the last search around told squares (see around).
+    pub fn avoided(&self) -> &Paths {
+        &self.avoided
     }
 
     /// The routes of the last search from the hero that enter no square the caller told of: that search itself

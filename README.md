@@ -121,7 +121,9 @@ The harness does not judge whether the hero can cross.
 `go --avoid X,Y TARGET`, repeated for up to 64 squares, routes around those squares as it routes around
 monsters. The harness reads the map, not the game's rules, so it cannot know that a square is a trap door, inside
 a monster's reach, or part of a crowd the caller will not walk into: the caller names them. The target itself is
-never avoided, so naming the square the walk ends on changes nothing. When no route reaches the target without
+never avoided, so naming the square the walk ends on changes nothing. Of the squares a target matches, such as
+the frontier groups or every door, the walk goes to the nearest one a route around them reaches, so a nearer
+match that only a told square leads to is passed over. When no route reaches the target without
 entering one of them the walk is refused with `no route to TARGET that keeps out of the N squares told of`, and
 nothing is sent — a caller that meant to keep the hero out of somewhere hears that it could not, rather than
 being walked through it.

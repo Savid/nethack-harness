@@ -176,8 +176,8 @@ impl<T: Terminal> Play<T> {
     ) -> Result<exec::Action, String> {
         let mut places = std::mem::take(&mut self.landmarks);
         let chosen = self
-            .places(target, ground, &mut places)
-            .and_then(|()| self.choose(target, &places));
+            .places(target, ground, avoid, &mut places)
+            .and_then(|()| self.choose(target, &places, avoid));
         self.landmarks = places;
         let goal = chosen?;
         let explore = target.trim().eq_ignore_ascii_case("frontier")
@@ -189,17 +189,11 @@ impl<T: Terminal> Play<T> {
         let wet = matches!(ground, Ground::Wet | Ground::Lava);
         // Told squares to keep out of, the route is searched again around them as well as around the monsters:
         // the caller knows what this level holds that the harness cannot see in it, a Rider's reach, a row of
-        // trap doors, the crowd on the stairs. A goal with no route around them is no route at all, and says so.
-        let paths = match self.renderer.routes.avoiding(&self.memory, goal, avoid) {
-            Some(paths) if !paths.reached().contains(goal) => {
-                return Err(format!(
-                    "no route to {target} that keeps out of the {} square{} told of",
-                    avoid.len(),
-                    if avoid.len() == 1 { "" } else { "s" }
-                ));
-            }
+        // trap doors, the crowd on the stairs. The goal is the nearest one a route around them reaches (see choose).
+        let routes = &mut self.renderer.routes;
+        let paths = match routes.avoiding(&self.memory, goal, avoid) {
             Some(paths) => paths,
-            None => &self.renderer.routes.paths,
+            None => &routes.paths,
         };
         let mut action = exec::walk(kind, paths, goal, STEPS_MAX, wet);
         action.lava = ground == Ground::Lava;
@@ -427,11 +421,12 @@ impl<T: Terminal> Play<T> {
 
     /// The places a `go` target names on the current level, written into `out`; an error says why none match. It
     /// leaves the routes from the hero around monsters over `ground` in the play's path buffer: for `frontier`,
-    /// routes that enter no square the caller told of.
+    /// routes that enter no square the caller told of. Frontier groups are those the routes around `avoid` reach.
     pub fn places(
         &mut self,
         target: &str,
         ground: Ground,
+        avoid: &SquareSet,
         out: &mut Vec<Landmark>,
     ) -> Result<(), String> {
         out.clear();
@@ -459,7 +454,15 @@ impl<T: Terminal> Play<T> {
             return Ok(());
         }
         if word == "frontier" {
-            level.frontier_targets(&routes.paths, &mut self.edges);
+            let edges = &mut self.edges;
+            let around = routes.around(&self.memory, avoid).is_some_and(|around| {
+                level.frontier_targets(around, edges);
+                !edges.is_empty()
+            });
+            // With none the routes around `avoid` reach, the others say a route through them would.
+            if !around {
+                level.frontier_targets(&routes.paths, edges);
+            }
             for &(p, _) in &self.edges {
                 out.push(Landmark::at(p, None, "frontier"));
             }
@@ -846,22 +849,54 @@ impl<T: Terminal> Play<T> {
         }
     }
 
-    /// The square to walk to: the nearest goal of `places` a route reaches, preferring one the hero is not on.
-    fn choose(&mut self, target: &str, places: &[Landmark]) -> Result<Pos, String> {
+    /// The square to walk to: the nearest goal of `places` a route reaches, preferring one the hero is not on. A
+    /// route keeps out of `avoid` except on a goal that is one of its squares.
+    fn choose(
+        &mut self,
+        target: &str,
+        places: &[Landmark],
+        avoid: &SquareSet,
+    ) -> Result<Pos, String> {
         let mut best: Option<(u32, Pos)> = None;
         let mut here: Option<Pos> = None;
+        let routes = &mut self.renderer.routes;
+        let around = routes.around(&self.memory, avoid).is_some();
         for place in places {
             for &goal in place.goals.as_slice() {
-                match self.renderer.routes.paths.distance(goal) {
+                let distance = if around && !avoid.contains(goal) {
+                    routes.avoided().distance(goal)
+                } else {
+                    routes.paths.distance(goal)
+                };
+                match distance {
                     Some(0) if here.is_none_or(|h| goal < h) => here = Some(goal),
                     Some(n) if best.is_none_or(|b| (n, goal) < b) => best = Some((n, goal)),
                     _ => {}
                 }
             }
         }
+        let reached = |goal| {
+            self.renderer
+                .routes
+                .paths
+                .distance(goal)
+                .is_some_and(|n| n > 0)
+        };
         match (best, here) {
             (Some((_, goal)), _) => Ok(goal),
             (None, Some(goal)) => Err(format!("already at {goal}")),
+            (None, None)
+                if around
+                    && places
+                        .iter()
+                        .any(|p| p.goals.as_slice().iter().any(|&g| reached(g))) =>
+            {
+                Err(format!(
+                    "no route to {target} that keeps out of the {} square{} told of",
+                    avoid.len(),
+                    if avoid.len() == 1 { "" } else { "s" }
+                ))
+            }
             (None, None) => Err(self.unreachable(target, places)),
         }
     }
@@ -1558,6 +1593,33 @@ mod tests {
         let mut p = play(vec![room()]);
         p.go("1,3", Ground::Dry, None, &squares(&[(1, 3)]));
         assert_eq!(route(&p), [Pos::new(3, 2), Pos::new(3, 1)]);
+    }
+
+    #[test]
+    fn frontier_with_avoid_walks_to_the_nearest_frontier_the_avoiding_routes_reach() {
+        // A corridor with the hero at 5,2: its west end at 3,2 is two steps away, past 4,2; its east end at 12,2
+        // seven steps away.
+        let corridor = || map("", &["", "   ##@#######"], 2, 5);
+        let mut told = SquareSet::new();
+        told.insert(Pos::new(2, 4));
+        let mut p = play(vec![corridor()]);
+        assert!(has_line(&p.show().text, "frontier: 3,2 (2); 12,2 (7)"));
+        let reply = p.go("frontier", Ground::Dry, None, &told);
+        let last = p.last.as_ref().expect("a walk was planned");
+        assert_eq!(last.route.last(), Some(&Pos::new(2, 12)), "{}", reply.text);
+        assert!(!last.route.contains(&Pos::new(2, 4)), "{:?}", last.route);
+        // Every frontier behind the told squares is still refused, and says why.
+        told.insert(Pos::new(2, 6));
+        let mut p = play(vec![corridor()]);
+        let reply = p.go("frontier", Ground::Dry, None, &told);
+        assert_eq!(reply.code, ExitCode::Failed);
+        assert!(
+            reply
+                .text
+                .contains("no route to frontier that keeps out of the 2 squares told of"),
+            "{}",
+            reply.text
+        );
     }
 
     #[test]
