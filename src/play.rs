@@ -2537,6 +2537,38 @@ mod tests {
     }
 
     #[test]
+    fn n_and_escape_decline_an_open_guarded_prompt() {
+        let views = || {
+            vec![
+                fighting(
+                    "Beware, there will be no return!  Still climb? [yn] (n)",
+                    'd',
+                    12,
+                ),
+                fighting("", 'd', 12),
+            ]
+        };
+        let guard = ["there will be no return".to_owned()];
+        for keys in [&b"n"[..], &b"\x1b"[..]] {
+            let mut play = self::play(views());
+            play.show();
+            let reply = play.send(keys, &guard, &[]);
+            assert_eq!(
+                play.term.sent.first().map(Vec::as_slice),
+                Some(keys),
+                "a decline of the open guarded prompt was not sent"
+            );
+            assert_eq!(reply.code, ExitCode::Done, "{}", reply.text);
+        }
+        // Yes is still held back.
+        let mut play = self::play(views());
+        play.show();
+        let reply = play.send(b"y", &guard, &[]);
+        assert!(play.term.sent.is_empty());
+        assert_eq!(reply.code, ExitCode::Short);
+    }
+
+    #[test]
     fn a_guarded_prompt_stops_the_keys_before_it() {
         let views = || {
             vec![
