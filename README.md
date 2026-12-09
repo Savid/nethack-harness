@@ -191,7 +191,8 @@ leg's reason, as do `down stairs came into view` on a level that showed none bef
 …`; it is `done` when the last leg walked ended on its own. `--near N` applies to every leg.
 
 `fight DIR COUNT HP` attacks toward `DIR` with `F` and the direction key, one attack at a time, while the monster
-(or `I` or warning digit) shown on that square at the start is still shown there, looking the same. It stops
+(or `I` or warning digit) shown on that square at the start is still shown there, looking the same; the highlighted
+pet stepping in where another monster stood stops it with `the highlighted pet is shown at X,Y`. It stops
 once the status line shows HP at or below `HP`, a prompt opens (such as the game asking whether to attack a
 peaceful monster), a condition changes, or the hero is engulfed or released, and is `done` after COUNT attacks.
 While the hero is engulfed it attacks whatever the direction, until released. With HP already at or below `HP`, or

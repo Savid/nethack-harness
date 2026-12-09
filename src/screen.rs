@@ -207,7 +207,10 @@ impl View {
 
     fn parse_message(&mut self) {
         let mut wrapped = 0;
-        while wrapped < 2 && continues(self.rows[wrapped].trim_end(), &self.rows[wrapped + 1]) {
+        while wrapped < 2 && {
+            let (line, row) = (self.rows[wrapped].trim_end(), &self.rows[wrapped + 1]);
+            continues(line, row) || prompt_continues(line, row, self.cursor, wrapped + 1)
+        } {
             wrapped += 1;
         }
         self.message_rows = wrapped as u8 + 1;
@@ -461,6 +464,22 @@ fn continues(line: &str, row: &str) -> bool {
         && (row.starts_with("--More--")
             || !row.starts_with(['|', '-', '#', '.', '+', '}'])
                 && first.chars().any(|c| c.is_alphanumeric()))
+}
+
+/// Whether `row`, screen row `r`, ends a prompt split from `line` above it whatever its first word: the game
+/// splits a long prompt at a space and waits with the cursor just after its text, as after `?*] ` when an object
+/// prompt's letters push its `[… or ?*]` onto the next row, which would otherwise read as map. The row closes the
+/// prompt's bracket; a menu's footer, which the cursor also waits after, ends a window instead.
+fn prompt_continues(line: &str, row: &str, cursor: Pos, r: usize) -> bool {
+    let first = row.split(' ').next().unwrap_or("");
+    let end = row.trim_end().chars().count();
+    usize::from(cursor.y) == r
+        && row.contains(']')
+        && footer(row).is_none()
+        && !line.is_empty()
+        && !first.is_empty()
+        && line.chars().count() + 1 + first.chars().count() > 79
+        && (usize::from(cursor.x) == end || usize::from(cursor.x) == end + 1)
 }
 
 /// Keeps a targeting cursor distinct from the hero after the game's automatic descriptions.
@@ -948,6 +967,41 @@ mod tests {
         let v = testkit::view(&scr(ask, &[&lava, "}}}}.@.}}}}"]), 0, ask.len() as u8);
         assert_eq!(v.msg, ask.trim_end());
         assert_eq!(v.yn.as_deref(), Some("ynq"));
+    }
+
+    #[test]
+    fn an_object_prompt_split_before_its_closing_bracket_is_still_the_prompt() {
+        // The game splits this 79-column prompt at its last space and waits after `?*] ` on the next row.
+        let first =
+            "What do you want to stash in a bag containing 6 items? [$bdf-hjn-vxyA-CHJMN or";
+        let v = testkit::view(&scr(first, &["?*] ", " ---- ", " |.@.| "]), 1, 4);
+        assert_eq!(v.message_rows, 2);
+        assert_eq!(v.obj.as_deref(), Some("$bdf-hjn-vxyA-CHJMN"));
+        assert_eq!(v.phase(), Phase::Item);
+        assert!(v.hero.is_none());
+        // Answered, the letter follows on the same row, and the prompt still holds the screen.
+        let v = testkit::view(&scr(first, &["?*] m", " ---- ", " |.@.| "]), 1, 5);
+        assert_eq!(v.message_rows, 2);
+        assert!(v.hero.is_none());
+        // With the cursor on the hero, a row below a long message is map.
+        let v = testkit::view(&scr(first, &["}}}}}}}}}}@", " ---- "]), 1, 10);
+        assert_eq!(v.message_rows, 1);
+        assert_eq!(v.hero, Some(Pos::new(1, 10)));
+        // A corner menu's `(end)` on row 1, the cursor after it, closes a window over the map's column 0.
+        let entry = format!(
+            "{:34}{}",
+            "", "a - an uncursed +0 wakizashi (weapon in hand)"
+        );
+        let end = format!("{:34}{}", "]----", "(end)");
+        let v = testkit::view(&scr(&entry, &[&end, " |.@.| "]), 1, 39);
+        assert_eq!(v.message_rows, 1);
+        assert_eq!(v.phase(), Phase::Menu);
+        // A travel cursor parked just past a run of map on row 1 still targets.
+        let travel =
+            "Where do you want to travel to?  (For instructions type a ?)  Pick an object.";
+        let v = testkit::view(&scr(travel, &[&"-".repeat(25), " |.@.| "]), 1, 25);
+        assert_eq!(v.message_rows, 1);
+        assert_eq!(v.phase(), Phase::Position);
     }
 
     #[test]

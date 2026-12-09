@@ -351,6 +351,10 @@ impl<T: Terminal> Play<T> {
             } else if let (Some(target), Some(square)) = (target, square) {
                 match self.shown_at(square) {
                     None => Some(format!("no monster is shown at {square}")),
+                    // The pet stepping into the square draws as the monster it replaced but highlighted.
+                    Some(now) if now.pet && !target.pet => {
+                        Some(format!("the highlighted pet is shown at {square}"))
+                    }
                     Some(now) if (now.glyph, now.shade) != (target.glyph, target.shade) => {
                         Some(format!("another monster is shown at {square}"))
                     }
@@ -2508,6 +2512,24 @@ mod tests {
                 .next()
                 .unwrap()
                 .ends_with("stopped: another monster is shown at 4,2"),
+            "{}",
+            reply.text
+        );
+
+        // The pet stepping in where the jackal stood draws the same `d`, highlighted.
+        let mut pet = fighting("You kill the jackal!", 'd', 12);
+        pet.grid.cells[2][4].rev = true;
+        let mut play = self::play(vec![fighting("", 'd', 12), pet]);
+        play.show();
+        let reply = play.fight(b'l', 5, 4);
+        assert_eq!(attacks(&play), 1);
+        assert!(
+            reply
+                .text
+                .lines()
+                .next()
+                .unwrap()
+                .ends_with("stopped: the highlighted pet is shown at 4,2"),
             "{}",
             reply.text
         );
