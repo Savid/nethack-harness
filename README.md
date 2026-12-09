@@ -118,6 +118,12 @@ remembered lava (a red `}`), and is otherwise a wet route. Each step into lava i
 refused one stops the walk as a refused wet step does, and the report counts steps into lava with those into water.
 The harness does not judge whether the hero can cross.
 
+Other route steps go after the `m` prefix too, except onto a square where the game checks first, which gets the plain
+key: remembered water, lava or a trap, a coloured `#` such as a gas cloud, or a gray `#` beside floor the screen
+showed. A gray cloud draws as a corridor does, and a corridor square is never beside a room's floor but through a
+doorway, so that `#` may be a cloud over lava the screen never showed uncovered. A cloud drawn over remembered floor,
+liquid or a trap leaves that terrain remembered.
+
 `go --avoid X,Y TARGET`, repeated for up to 64 squares, routes around those squares as it routes around
 monsters. The harness reads the map, not the game's rules, so it cannot know that a square is a trap door, inside
 a monster's reach, or part of a crowd the caller will not walk into: the caller names them. The target itself is
