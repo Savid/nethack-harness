@@ -669,7 +669,11 @@ fn engraving_change(sentence: &str) -> bool {
 /// heading, and lettered entries. An object prompt's listing of only the items it accepts is left out.
 fn inventory_menu(view: &View) -> bool {
     let (left, rows) = view.menu_window();
-    if view.rows[0][..byte_at(&view.rows[0], left)].contains("?*]") {
+    // A long prompt's `[… or ?*]` can end on the second row.
+    if view.rows[..2]
+        .iter()
+        .any(|row| row[..byte_at(row, left)].contains("?*]"))
+    {
         return false;
     }
     let first = view.rows[..rows]
@@ -1207,6 +1211,21 @@ mod tests {
             2,
             10,
         ));
+        assert_eq!(memory.inventory(), None);
+    }
+
+    #[test]
+    fn a_long_object_prompts_listing_is_not_an_inventory() {
+        // `?` at a prompt split before its `?*]` lists only the items it accepts, beside both prompt rows.
+        let mut memory = Memory::default();
+        memory.ingest(&room("", 400));
+        let left = "What do you want to stash in a bag containing 6 items? ";
+        let menu = [
+            format!("{:56}b - a +0 wakizashi", "?*] "),
+            format!("{:56}(end)", ""),
+        ];
+        let rows: Vec<&str> = menu.iter().map(String::as_str).collect();
+        memory.ingest(&map(&format!("{left:56}Weapons"), &rows, 2, 62));
         assert_eq!(memory.inventory(), None);
     }
 
