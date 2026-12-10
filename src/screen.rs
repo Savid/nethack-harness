@@ -65,6 +65,9 @@ pub struct Status {
     pub location: Option<String>,
     pub dlvl: Option<i32>,
     pub gold: Option<i32>,
+    /// The gold field reads `*:`: the game draws the Rogue level's symbols, gold and gems as `*`, both
+    /// staircases as `%` and every doorway as `+`.
+    pub rogue: bool,
     pub hp: Option<i32>,
     pub hpmax: Option<i32>,
     pub pw: Option<i32>,
@@ -285,7 +288,9 @@ impl View {
         let status = &mut self.status;
         set_str(&mut status.location, location(second));
         status.dlvl = number("Dlvl:", false);
-        status.gold = number("$:", false);
+        let rogue_gold = number("*:", false);
+        status.gold = number("$:", false).or(rogue_gold);
+        status.rogue = rogue_gold.is_some();
         (status.hp, status.hpmax) = pair("HP:", false).unzip();
         (status.pw, status.pwmax) = pair("Pw:", false).unzip();
         status.ac = number("AC:", true);
@@ -748,6 +753,22 @@ mod tests {
         assert_eq!(v.status.location.as_deref(), Some("Dlvl:3"));
         let v = view(&screen("", &[], STATUS1, "Earthly $:0 HP:1(1)"));
         assert_eq!(v.status.location, None);
+    }
+
+    #[test]
+    fn the_rogue_levels_status_shows_gold_as_a_star() {
+        let v = view(&screen(
+            "",
+            &[" ---- ", " |.@.| ", " ---- "],
+            STATUS1,
+            "Dlvl:18 *:240 HP:12(16) Pw:2(2) AC:6 Xp:2 T:400",
+        ));
+        assert_eq!(
+            (v.status.gold, v.status.rogue, v.status.dlvl),
+            (Some(240), true, Some(18))
+        );
+        let v = view(&room());
+        assert!(!v.status.rogue);
     }
 
     #[test]
