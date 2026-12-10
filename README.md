@@ -345,14 +345,15 @@ The parts, in order:
 - **`monsters:`**, above the map: glyph, farlook name, `pet` when highlighted, square, and distance or `adjacent K`
   (the move key toward it). A name lasts while the monster stays on its square looking the same, and follows it
   to a new square only when that move is the one its look could have made: exactly one monster of that glyph,
-  colour and pet highlight left within 2 squares, exactly one arrived, and it stands more than 2 squares from the
-  hero; any other move is looked at again. `(looked T:n)` marks a name from an earlier turn. A square the screen shows blank where this level remembers terrain or an
+  colour and pet highlight left within 2 squares, exactly one arrived on a square the last screen did not show it
+  on, and it stands more than 2 squares from the hero; any other move is looked at again, and so is a carried name
+  once its monster is within 2 squares. `(looked T:n)` marks a name from an earlier turn. A square the screen shows blank where this level remembers terrain or an
   object the screen showed is a monster drawn blank, such as a ghost: it is listed as its farlook name and
   `(shown blank)` in place of its glyph (`monsters: Jay's ghost (shown blank) 50,18 adjacent l`), is named by
   farlook, blocks routes and stops walks and rests as any monster does. None is listed while the hero is blind, nor
   when more than 8 such squares show, as after the map was forgotten.
-- **`stale names:`**, after `monsters:` and only when it happened: a name a move would have carried to a monster
-  within 2 squares of the hero, which the fresh look named otherwise, as `d 34,6 jackal (looked T:1), a look now
+- **`stale names:`**, after `monsters:` and only when it happened: a carried name, or one a move would have
+  carried, that the fresh look of a monster within 2 squares of the hero named otherwise, as `d 34,6 jackal (looked T:1), a look now
   says coyote`.
 - **Map**: without blank rows, cropped to known columns, with column numbers above and row numbers on the left.
   Every position is `x,y`: x the terminal column, y the terminal row (the map is rows 1 to 21).

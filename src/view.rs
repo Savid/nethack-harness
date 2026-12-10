@@ -43,11 +43,17 @@ pub const FRESH_NEAR: u8 = 2;
 
 /// Farlook names, each with its key and the turn it was looked at. A name lasts while its monster stays on its
 /// square looking the same, and follows a move only where the move is the one its look could have made: exactly
-/// one monster of that look left within `FOLLOW` squares, exactly one arrived, and it stands more than
-/// `FRESH_NEAR` from the hero. Only monsters in view are kept, so the cache never outgrows the screen.
+/// one monster of that look left within `FOLLOW` squares, exactly one arrived on a square the last screen did not
+/// show it on, and it stands more than `FRESH_NEAR` from the hero. A carried name is looked at again once its
+/// monster is within `FRESH_NEAR`. Only monsters in view are kept, so the cache never outgrows the screen.
 #[derive(Default)]
 pub struct Names {
     entries: Vec<(Key, String, u32)>,
+    /// The entries a move carried, not looked at since.
+    carried: Vec<Key>,
+    /// The nameable monsters this screen and the last one showed.
+    shown: Vec<Key>,
+    previous: Vec<Key>,
     /// Names a move would have carried to a monster near the hero, each until its fresh look.
     expected: Vec<(Key, String, u32)>,
     /// Carried names a fresh look contradicted, each `glyph x,y name (looked T:n), a look now says name`, until
@@ -87,9 +93,31 @@ impl Names {
             }
         }
         self.expected.retain(|(key, ..)| visible(key));
+        let entries = &self.entries;
+        self.carried
+            .retain(|key| entries.iter().any(|(k, ..)| k == key));
+        std::mem::swap(&mut self.shown, &mut self.previous);
+        self.shown.clear();
+        self.shown.extend(
+            entities
+                .iter()
+                .filter(|entity| nameable(entity))
+                .map(|entity| key_of(level, entity)),
+        );
         let Some(hero) = hero else {
             return;
         };
+        // A carried name is looked at again once its monster comes near.
+        let mut i = 0;
+        while i < self.entries.len() {
+            let key = self.entries[i].0;
+            if self.carried.contains(&key) && key.1.chebyshev(hero) <= FRESH_NEAR {
+                self.carried.retain(|k| *k != key);
+                self.expected.push(self.entries.swap_remove(i));
+            } else {
+                i += 1;
+            }
+        }
         let alike = |key: &Key, entity: &Entity| {
             (key.2, key.3, key.4) == (entity.glyph, entity.shade, entity.pet)
         };
@@ -102,7 +130,12 @@ impl Names {
                 nameable(entity)
                     && alike(key, entity)
                     && entity.pos.chebyshev(key.1) <= FOLLOW
+                    && !self.previous.contains(&key_of(level, entity))
                     && self.get(level, entity).is_none()
+                    && !self
+                        .expected
+                        .iter()
+                        .any(|(k, ..)| *k == key_of(level, entity))
             });
             let (Some(to), None) = (arrived.next(), arrived.next()) else {
                 continue;
@@ -122,6 +155,7 @@ impl Names {
             if to.pos.chebyshev(hero) <= FRESH_NEAR {
                 self.expected.push(entry);
             } else {
+                self.carried.push(entry.0);
                 self.entries.push(entry);
             }
         }
@@ -138,6 +172,7 @@ impl Names {
                 ));
             }
         }
+        self.carried.retain(|k| *k != key);
         self.entries.retain(|(k, ..)| *k != key);
         self.entries.push((key, name.to_owned(), turn));
     }

@@ -1389,6 +1389,51 @@ mod tests {
             "stale names: d 34,6 jackal (looked T:1), a look now says coyote"
         ));
         assert!(!game.look().text.contains("stale names"));
+        // Carried 5 squares off, the name is looked at again once the hero comes within 2 of it.
+        let mut game = named();
+        let carried = start().moved((6, 36), (6, 37), 2);
+        game.term.views = vec![carried.view()];
+        game.memory.hold_inventory(Some(2));
+        game.look();
+        let close = carried.moved((6, 32), (6, 35), 2).cursor(6, 35);
+        let mut views = vec![close.view()];
+        views.extend(farlook_on(&close, "jackal"));
+        views.push(close.view());
+        game.term.views = views;
+        game.memory.hold_inventory(Some(2));
+        let looked = farlooks(&game);
+        let reply = game.look();
+        assert_eq!(farlooks(&game), looked + 1, "{reply:?}");
+        assert!(reply.text.contains("d jackal 37,6 2 away"));
+        // A monster of the same look the last screen already showed, never named, does not take the name of one
+        // that left beside it.
+        let mut two = start();
+        two.set(6, 38, 'd');
+        two.fg[6][38] = two.fg[6][36];
+        let mut views = vec![two.view()];
+        views.extend(farlook_on(&two, "tame little dog"));
+        views.extend(farlook_on(&two, "jackal"));
+        views.push(
+            two.clone()
+                .message("Pick a monster, object or location.")
+                .view(),
+        );
+        views.push(two.clone().message("").view());
+        views.push(two.clone().message("").view());
+        let mut game = play(views);
+        let first = game.look();
+        assert!(
+            first.text.contains("d jackal 36,6 4 away; d 38,6 6 away"),
+            "{first:?}"
+        );
+        let mut left = two.clone();
+        left.set(6, 36, '.');
+        left.fg[6][36] = left.fg[6][35];
+        let left = left.turn(1, 2);
+        game.term.views = vec![left.view(); 4];
+        game.memory.hold_inventory(Some(2));
+        let reply = game.look();
+        assert!(!reply.text.contains("jackal"), "{reply:?}");
         // Two of one look move within reach of each other: neither name follows.
         let mut two = start();
         two.set(6, 38, 'd');
