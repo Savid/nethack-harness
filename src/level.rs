@@ -335,7 +335,17 @@ impl Level {
             if !(covers && self.told.contains(p)) {
                 self.forget_told(p);
             }
+            // The Rogue level draws every doorway as `+` and has no doors to close: one in a wall line is a doorway,
+            // entered only straight, as an open door is.
+            if view.status.rogue && plus == Some(Plus::Door) {
+                self.remember_square(p, '.', colour, None, false);
+                self.open_doors.insert(p);
+                continue;
+            }
             self.remember_square(p, ch, colour, plus, statue);
+        }
+        if view.status.rogue {
+            self.rogue_stairs(view);
         }
         if let Some(hero) = view.hero
             && let Some(i) = hero.index()
@@ -421,6 +431,35 @@ impl Level {
         let door = matches!(ch, '|' | '-') && colour.base == Base::Brown;
         mark(&mut self.open_doors, p, door);
         mark(&mut self.graves, p, ch == '|' && colour.base == Base::White);
+    }
+
+    /// On the Rogue level, which draws both staircases as `%` and food as `:`, the one `%` on screen not yet known
+    /// as a staircase is the one the level lacks once the other is known.
+    fn rogue_stairs(&mut self, view: &View) {
+        let (mut up, mut down) = (false, false);
+        for (_, g) in self.known() {
+            up |= g == '<';
+            down |= g == '>';
+        }
+        if up == down {
+            return;
+        }
+        let mut unknown = None;
+        for i in 0..MAP_SQUARES {
+            let p = Pos::from_index(i);
+            if view.grid.cell(p).ch != '%'
+                || Some(p) == view.hero
+                || matches!(self.terrain(p), Some('<' | '>'))
+            {
+                continue;
+            }
+            if unknown.replace(p).is_some() {
+                return;
+            }
+        }
+        if let Some(p) = unknown {
+            self.remember_terrain(p, if up { '>' } else { '<' }, None);
+        }
     }
 
     /// Forgets what the caller told of `p`, if it told anything.
@@ -1360,6 +1399,35 @@ mod tests {
         assert!(route(&level, at(2, 2), at(2, 6), &[]).is_none());
         let path = route_on(Ground::Wet, &level, at(2, 2), at(2, 6), &[]).unwrap_or_default();
         assert_eq!(path, [at(2, 3), at(2, 4), at(2, 5), at(2, 6)]);
+    }
+
+    #[test]
+    fn the_rogue_level_draws_its_doorways_and_staircases_in_its_own_symbols() {
+        let rows = ["  |....|", "  |@...+##%", "  |....|"];
+        let rogue = |level: &mut Level| {
+            let mut view = view_at(&map(&rows), 2, 3, 400);
+            view.status.rogue = true;
+            level.observe(&view);
+        };
+        // Elsewhere a `+` in a wall line is a closed door no route passes.
+        assert!(route(&observed(&map(&rows), 2, 3), at(2, 3), at(2, 9), &[]).is_none());
+        // On the Rogue level it is a doorway, entered only straight.
+        let mut level = Level::new(1, "Dlvl:18");
+        rogue(&mut level);
+        assert_eq!(level.terrain(at(2, 7)), Some('.'));
+        let path = route(&level, at(2, 3), at(2, 9), &[]).unwrap_or_default();
+        assert!(path.contains(&at(2, 7)) && path.last() == Some(&at(2, 9)));
+        let from_below = route(&level, at(3, 6), at(2, 8), &[]).unwrap_or_default();
+        assert_eq!(from_below.first(), Some(&at(2, 6)));
+        // Both staircases draw as `%`: with the up stairs known, the other is the down stairs.
+        assert_eq!(level.terrain(at(2, 10)), None);
+        level.remember_terrain(at(2, 3), '<', None);
+        rogue(&mut level);
+        assert_eq!(level.terrain(at(2, 10)), Some('>'));
+        // With neither known, a `%` stays what it shows.
+        let mut level = Level::new(1, "Dlvl:18");
+        rogue(&mut level);
+        assert_eq!(level.terrain(at(2, 10)), None);
     }
 
     #[test]
