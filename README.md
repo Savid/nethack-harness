@@ -231,6 +231,13 @@ clients is full) is retried for up to 10 s rather than starting a second one.
 A command stops sending to the game after 60 s and stops short (exit code 2), so a slow or stuck game cannot hold
 the caller; the client waits at most 90 s for its reply.
 
+The client writes the reply unbuffered and waits up to 30 s for a standard output that would block, such as a full
+non-blocking pipe. A failure of the client's own (no daemon reachable, no reply, a reply it cannot read) is said on
+standard error and, with `--json`, as a reply object with code 1 on standard output; when the daemon closed the
+connection without a reply, that text quotes the end of `<dir>/log`. A panic while the daemon plays a command is
+answered as code 1 with the panic's message and place, also written to the log, and the daemon serves on; a panic
+in the client is said the same way.
+
 ### Exit codes
 
 | Code | Meaning |
@@ -241,6 +248,7 @@ the caller; the client waits at most 90 s for its reply.
 | 3 | The game is over; `end:` and `facts.end` hold the end text. |
 | 4 | The terminal is closed or cannot be reached. This is not a death. The daemon exits after telling a client. |
 | 5 | Held: the game takes no input yet; the keys from the refused one on were not sent. |
+| 6 | The client could not print the reply, or the daemon's code was out of range; standard error and `<dir>/log` say which. |
 | 64 | Usage: bad arguments or a malformed request. |
 
 ## Socket API

@@ -9,9 +9,9 @@
 //! starts `serve` detached in its own process group with output to `<dir>/log`, waiting at most 10 s for the
 //! daemon's `ready` line. `serve` runs the daemon in the foreground.
 
-use std::fs::{DirBuilder, OpenOptions};
-use std::io::{BufRead, BufReader, ErrorKind, Write};
-use std::os::fd::OwnedFd;
+use std::fs::{DirBuilder, File, OpenOptions};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Seek, SeekFrom, Write};
+use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -23,7 +23,7 @@ use serde::Deserialize;
 
 use crate::daemon::{COMMAND_TIME, Cmd, NEAR_MAX, Request, check, parse_request, serve, serving};
 use crate::level::Ground;
-use crate::types::ExitCode;
+use crate::types::{ExitCode, Reply};
 
 /// The session directory when `--dir` is not given.
 pub const DEFAULT_DIR: &str = ".nethack-harness";
@@ -33,6 +33,10 @@ pub const DEFAULT_SOCKET: &str = "/run/nethack/terminal.sock";
 pub const START_TIMEOUT_MS: u64 = 10_000;
 /// Longest a client waits for its reply: the daemon's own limit on a command, with room for one slow exchange.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(COMMAND_TIME.as_secs() + 30);
+/// Longest a client waits for its standard output to take a reply.
+const PRINT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Most bytes of the daemon log's end a client's failure quotes.
+const LOG_TAIL: u64 = 2048;
 /// The usage line printed with exit code 64.
 pub const USAGE: &str = "usage: nethack-harness [--dir D] [--json] [--socket PATH] \
                          look | send [--guard TEXT]... [--at TEXT]... KEYS | go [--wet|--lava|--inland] [--near N] TARGET | \
@@ -226,7 +230,13 @@ pub fn run(args: &Args) -> i32 {
                 Err(e) => fail(format_args!("serve: {e}")),
             }
         }
-        Some(request) => client(args, request),
+        Some(request) => {
+            // Unbuffered, so a reply is written whole here, and a refused write is seen and said.
+            match std::io::stdout().as_fd().try_clone_to_owned() {
+                Ok(fd) => client(args, request, &mut File::from(fd)),
+                Err(_) => client(args, request, &mut std::io::stdout().lock()),
+            }
+        }
     }
 }
 
@@ -241,8 +251,140 @@ fn absent(e: &std::io::Error) -> bool {
     matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused)
 }
 
-/// Sends one request and prints its reply.
-fn client(args: &Args, request: &Request) -> i32 {
+/// Sends one request and prints its reply to `out`. A failure of its own is printed to standard error and, with
+/// `--json`, as a reply object with code 1 on `out` too, so a caller reading only standard output learns its cause.
+fn client(args: &Args, request: &Request, out: &mut dyn Write) -> i32 {
+    match ask(args, request) {
+        Ok(Asked::NoDaemon) => {
+            let _ = write_out(out, b"no daemon is running\n");
+            ExitCode::Done.code()
+        }
+        Ok(Asked::Answer(line, answer)) => {
+            let text = if args.json {
+                line
+            } else if answer.text.is_empty() || answer.text.ends_with('\n') {
+                answer.text
+            } else {
+                format!("{}\n", answer.text)
+            };
+            // A reply that cannot be printed, or whose code no exit status carries, is a failure of its own,
+            // said on standard error and in the session's log: the caller would otherwise see only a code with
+            // nothing printed.
+            let why = match write_out(out, text.as_bytes()) {
+                Ok(()) if (0..=255).contains(&answer.code) => return answer.code,
+                Ok(()) => format!(
+                    "the daemon answered code {}, which no exit status carries",
+                    answer.code
+                ),
+                Err(e) => format!(
+                    "cannot print the reply (code {}): {e}; it began {:?}",
+                    answer.code,
+                    clip(&text, 200)
+                ),
+            };
+            let _ = fail(format_args!("{why}"));
+            let _ = OpenOptions::new()
+                .append(true)
+                .open(paths(&args.dir).2)
+                .and_then(|mut file| writeln!(file, "nethack-harness: client: {why}"));
+            ExitCode::Unprinted.code()
+        }
+        Err(why) => {
+            let code = fail(format_args!("{why}"));
+            if args.json {
+                print_failure(out, &why);
+            }
+            code
+        }
+    }
+}
+
+/// The first `max` bytes of `text`, cut at a character boundary.
+fn clip(text: &str, max: usize) -> &str {
+    let mut end = text.len().min(max);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// Prints `why` as a reply object with code 1 and a newline.
+fn print_failure(out: &mut dyn Write, why: &str) {
+    let reply = Reply::message(ExitCode::Failed, format!("nethack-harness: {why}"));
+    if let Ok(mut line) = serde_json::to_vec(&reply) {
+        line.push(b'\n');
+        let _ = write_out(out, &line);
+    }
+}
+
+/// Writes all of `bytes` to `out` and flushes it, waiting out an output that would block, such as a full
+/// non-blocking pipe, for up to `PRINT_TIMEOUT`.
+fn write_out(out: &mut dyn Write, mut bytes: &[u8]) -> std::io::Result<()> {
+    let deadline = Instant::now() + PRINT_TIMEOUT;
+    let mut pause = Duration::from_millis(1);
+    let mut wait = |e: std::io::Error| {
+        if e.kind() == ErrorKind::Interrupted {
+            return Ok(());
+        }
+        if e.kind() != ErrorKind::WouldBlock || Instant::now() >= deadline {
+            return Err(e);
+        }
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(50));
+        Ok(())
+    };
+    while !bytes.is_empty() {
+        match out.write(bytes) {
+            Ok(0) => return Err(ErrorKind::WriteZero.into()),
+            Ok(n) => bytes = &bytes[n..],
+            Err(e) => wait(e)?,
+        }
+    }
+    loop {
+        match out.flush() {
+            Ok(()) => return Ok(()),
+            Err(e) => wait(e)?,
+        }
+    }
+}
+
+/// Makes a panic in this process print its message and place to standard error and, with `--json` set by
+/// `json`, a reply object with code 1 to standard output, so a caller reading only standard output learns of it.
+pub fn panic_hook(json: bool) {
+    std::panic::set_hook(Box::new(move |info| {
+        let why = format!("panicked: {}", panic_text(info));
+        let _ = writeln!(std::io::stderr(), "nethack-harness: {why}");
+        if let Ok(mut last) = crate::daemon::PANICKED.lock() {
+            last.clone_from(&why);
+        }
+        if json {
+            print_failure(&mut std::io::stdout(), &why);
+        }
+    }));
+}
+
+/// A panic's message and where it happened.
+pub fn panic_text(info: &std::panic::PanicHookInfo) -> String {
+    let message = info
+        .payload()
+        .downcast_ref::<&str>()
+        .map(|s| (*s).to_owned())
+        .or_else(|| info.payload().downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic with no message".to_owned());
+    match info.location() {
+        Some(at) => format!("{message} at {}:{}", at.file(), at.line()),
+        None => message,
+    }
+}
+
+/// What a client's request came to: the reply line and its parsed parts, or, for `stop`, no daemon running.
+enum Asked {
+    Answer(String, Answer),
+    NoDaemon,
+}
+
+/// Sends one request and reads its reply line; the error says why there is none.
+fn ask(args: &Args, request: &Request) -> Result<Asked, String> {
     let stop = request.cmd == Cmd::Stop;
     let connected = if stop {
         UnixStream::connect(paths(&args.dir).0)
@@ -251,22 +393,17 @@ fn client(args: &Args, request: &Request) -> i32 {
     };
     let stream = match connected {
         Ok(stream) => stream,
-        Err(e) if stop && absent(&e) => {
-            println!("no daemon is running");
-            return ExitCode::Done.code();
-        }
-        Err(e) if stop => return fail(format_args!("cannot reach the daemon: {e}")),
-        Err(e) => return fail(format_args!("{e}")),
+        Err(e) if stop && absent(&e) => return Ok(Asked::NoDaemon),
+        Err(e) if stop => return Err(format!("cannot reach the daemon: {e}")),
+        Err(e) => return Err(e.to_string()),
     };
-    let mut line = match serde_json::to_string(request) {
-        Ok(line) => line,
-        Err(e) => return fail(format_args!("cannot encode the request: {e}")),
-    };
+    let mut line =
+        serde_json::to_string(request).map_err(|e| format!("cannot encode the request: {e}"))?;
     line.push('\n');
     let mut writer = &stream;
-    if let Err(e) = writer.write_all(line.as_bytes()) {
-        return fail(format_args!("cannot send the request: {e}"));
-    }
+    writer
+        .write_all(line.as_bytes())
+        .map_err(|e| format!("cannot send the request: {e}"))?;
     line.clear();
     let log = paths(&args.dir).2;
     let read = stream
@@ -274,35 +411,50 @@ fn client(args: &Args, request: &Request) -> i32 {
         .and_then(|()| BufReader::new(&stream).read_line(&mut line));
     match read {
         Ok(0) => {
-            return fail(format_args!(
-                "the daemon closed the connection without a reply; see {}",
-                log.display()
+            return Err(format!(
+                "the daemon closed the connection without a reply; the end of {}: {}",
+                log.display(),
+                log_tail(&log)
             ));
         }
         Ok(_) => {}
         Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-            return fail(format_args!(
-                "the daemon did not answer within {} s; see {}",
+            return Err(format!(
+                "the daemon did not answer within {} s; the end of {}: {}",
                 REPLY_TIMEOUT.as_secs(),
-                log.display()
+                log.display(),
+                log_tail(&log)
             ));
         }
-        Err(e) => return fail(format_args!("cannot read the reply: {e}")),
+        Err(e) => return Err(format!("cannot read the reply: {e}")),
     }
-    let answer: Answer = match serde_json::from_str(line.trim_end()) {
-        Ok(answer) => answer,
-        Err(e) => return fail(format_args!("the daemon sent a malformed reply: {e}")),
-    };
-    let mut stdout = std::io::stdout().lock();
-    let printed = if args.json {
-        stdout.write_all(line.as_bytes())
-    } else if answer.text.is_empty() || answer.text.ends_with('\n') {
-        stdout.write_all(answer.text.as_bytes())
-    } else {
-        writeln!(stdout, "{}", answer.text)
-    };
-    let _ = printed.and_then(|()| stdout.flush());
-    answer.code
+    let answer: Answer = serde_json::from_str(line.trim_end())
+        .map_err(|e| format!("the daemon sent a malformed reply: {e}"))?;
+    Ok(Asked::Answer(line, answer))
+}
+
+/// The daemon log's last lines, at most `LOG_TAIL` bytes of them joined with ` | `, or why it cannot be read.
+fn log_tail(path: &Path) -> String {
+    let read = std::fs::File::open(path).and_then(|mut file| {
+        let len = file.seek(SeekFrom::End(0))?;
+        file.seek(SeekFrom::Start(len.saturating_sub(LOG_TAIL)))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    });
+    match read {
+        Ok(bytes) => {
+            let text = String::from_utf8_lossy(&bytes);
+            let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+            // A cut first line is dropped unless it is the only one.
+            let from = usize::from(lines.len() > 1 && bytes.len() as u64 == LOG_TAIL);
+            match lines.get(from..) {
+                Some(rest) if !rest.is_empty() => rest.join(" | "),
+                _ => "nothing".to_owned(),
+            }
+        }
+        Err(e) => format!("unreadable ({e})"),
+    }
 }
 
 /// Connects to the daemon in `dir`, starting one under the directory lock if nothing answers. A refused connect
@@ -401,7 +553,10 @@ pub fn main() -> i32 {
         }
     }
     match parse(&args) {
-        Ok(args) => run(&args),
+        Ok(args) => {
+            panic_hook(args.json && args.request.is_some());
+            run(&args)
+        }
         Err(why) => usage(&why),
     }
 }
