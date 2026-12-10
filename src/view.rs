@@ -2,8 +2,9 @@
 //!
 //! Text parts, in order: the report line; the two status rows with spaces squashed; `msg:` lines; for a prompt,
 //! `prompt:`, `cursor:` and a `keys:` hint; for any other non-map screen, `screen (MODE):` and its rows; the map
-//! with a column ruler and row numbers; then `you: X,Y  here: …`, `monsters:`, `seen:`, `items:`, `frontier:`,
-//! `inventory:`, `answered:` and `end:`. Coordinates print as `x,y`: x the terminal column, y the terminal row.
+//! with a column ruler and row numbers; then `you: X,Y  here: …`, `monsters:`, `stale names:`, `seen:`, `items:`,
+//! `frontier:`, `inventory:`, `answered:` and `end:`. Coordinates print as `x,y`: x the terminal column, y the
+//! terminal row.
 
 use std::fmt::{Arguments, Write};
 
@@ -35,11 +36,30 @@ fn key_of(level: u16, entity: &Entity) -> Key {
     (level, entity.pos, entity.glyph, entity.shade, entity.pet)
 }
 
+/// How far a monster may move between two screens for its name to follow it.
+pub const FOLLOW: u8 = 2;
+/// Within this many squares of the hero a monster that moved is always looked at again.
+pub const FRESH_NEAR: u8 = 2;
+
 /// Farlook names, each with its key and the turn it was looked at. A name lasts while its monster stays on its
-/// square looking the same; only monsters in view are kept, so the cache never outgrows the screen.
+/// square looking the same, and follows a move only where the move is the one its look could have made: exactly
+/// one monster of that look left within `FOLLOW` squares, exactly one arrived on a square the last screen did not
+/// show it on, and it stands more than `FRESH_NEAR` from the hero. A carried name is looked at again once its
+/// monster is within `FRESH_NEAR`. Only monsters in view are kept, so the cache never outgrows the screen.
 #[derive(Default)]
 pub struct Names {
     entries: Vec<(Key, String, u32)>,
+    /// The entries a move carried, not looked at since.
+    carried: Vec<Key>,
+    /// The nameable monsters this screen and the last one showed.
+    shown: Vec<Key>,
+    previous: Vec<Key>,
+    /// Names a move would have carried to a monster near the hero, each until its fresh look.
+    expected: Vec<(Key, String, u32)>,
+    /// Carried names a fresh look contradicted, each `glyph x,y name (looked T:n), a look now says name`, until
+    /// the next reply.
+    stale: Vec<String>,
+    gone: Vec<(Key, String, u32)>,
 }
 
 /// Whether farlook names `entity`: a monster other than a long worm's tail.
@@ -55,19 +75,116 @@ impl Names {
         Some((name, *turn))
     }
 
-    /// Keeps only the names whose monster is still in `entities` on `level`.
-    pub fn retain_visible(&mut self, level: u16, entities: &[Entity]) {
-        self.entries.retain(|(key, ..)| {
+    /// Keeps the names whose monster is still in `entities` on `level`, and carries a name to the monster that
+    /// moved from its square where the move is unambiguous (see `Names`).
+    pub fn retain_visible(&mut self, level: u16, hero: Option<Pos>, entities: &[Entity]) {
+        let visible = |key: &Key| {
             entities
                 .iter()
                 .any(|entity| nameable(entity) && key_of(level, entity) == *key)
-        });
+        };
+        self.gone.clear();
+        let mut i = 0;
+        while i < self.entries.len() {
+            if visible(&self.entries[i].0) {
+                i += 1;
+            } else {
+                self.gone.push(self.entries.swap_remove(i));
+            }
+        }
+        self.expected.retain(|(key, ..)| visible(key));
+        let entries = &self.entries;
+        self.carried
+            .retain(|key| entries.iter().any(|(k, ..)| k == key));
+        std::mem::swap(&mut self.shown, &mut self.previous);
+        self.shown.clear();
+        self.shown.extend(
+            entities
+                .iter()
+                .filter(|entity| nameable(entity))
+                .map(|entity| key_of(level, entity)),
+        );
+        let Some(hero) = hero else {
+            return;
+        };
+        // A carried name is looked at again once its monster comes near.
+        let mut i = 0;
+        while i < self.entries.len() {
+            let key = self.entries[i].0;
+            if self.carried.contains(&key) && key.1.chebyshev(hero) <= FRESH_NEAR {
+                self.carried.retain(|k| *k != key);
+                self.expected.push(self.entries.swap_remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        let alike = |key: &Key, entity: &Entity| {
+            (key.2, key.3, key.4) == (entity.glyph, entity.shade, entity.pet)
+        };
+        for g in 0..self.gone.len() {
+            let (key, ..) = &self.gone[g];
+            if key.0 != level {
+                continue;
+            }
+            let mut arrived = entities.iter().filter(|entity| {
+                nameable(entity)
+                    && alike(key, entity)
+                    && entity.pos.chebyshev(key.1) <= FOLLOW
+                    && !self.previous.contains(&key_of(level, entity))
+                    && self.get(level, entity).is_none()
+                    && !self
+                        .expected
+                        .iter()
+                        .any(|(k, ..)| *k == key_of(level, entity))
+            });
+            let (Some(to), None) = (arrived.next(), arrived.next()) else {
+                continue;
+            };
+            let rivals = self
+                .gone
+                .iter()
+                .filter(|(other, ..)| {
+                    other.0 == level && alike(other, to) && other.1.chebyshev(to.pos) <= FOLLOW
+                })
+                .count();
+            if rivals != 1 {
+                continue;
+            }
+            let (_, name, turn) = &self.gone[g];
+            let entry = (key_of(level, to), name.clone(), *turn);
+            if to.pos.chebyshev(hero) <= FRESH_NEAR {
+                self.expected.push(entry);
+            } else {
+                self.carried.push(entry.0);
+                self.entries.push(entry);
+            }
+        }
     }
 
     pub fn insert(&mut self, level: u16, entity: &Entity, name: &str, turn: u32) {
         let key = key_of(level, entity);
+        if let Some(at) = self.expected.iter().position(|(k, ..)| *k == key) {
+            let (_, carried, looked) = self.expected.swap_remove(at);
+            if carried != name {
+                self.stale.push(format!(
+                    "{} {} {carried} (looked T:{looked}), a look now says {name}",
+                    entity.glyph, entity.pos
+                ));
+            }
+        }
+        self.carried.retain(|k| *k != key);
         self.entries.retain(|(k, ..)| *k != key);
         self.entries.push((key, name.to_owned(), turn));
+    }
+
+    /// Carried names a fresh look contradicted since the last reply.
+    pub fn stale(&self) -> &[String] {
+        &self.stale
+    }
+
+    /// Forgets the contradicted names once a reply has shown them.
+    pub fn clear_stale(&mut self) {
+        self.stale.clear();
     }
 
     /// The unnamed monsters in `entities`, nearest to `hero` first, at most `FARLOOKS`, written into `out`.
@@ -509,6 +626,12 @@ impl Renderer {
                 looked_turn: looked,
                 pet: entity.pet,
             });
+        }
+        if !scene.names.stale().is_empty() {
+            line(
+                text,
+                format_args!("stale names: {}", scene.names.stale().join("; ")),
+            );
         }
     }
 
@@ -953,12 +1076,12 @@ mod tests {
             ..jackal
         };
         assert_eq!(names.get(1, &recoloured), None);
-        names.retain_visible(1, &[recoloured, newt]);
+        names.retain_visible(1, None, &[recoloured, newt]);
         assert_eq!(names.get(1, &jackal), None);
         names.insert(1, &newt, "newt", 8);
         names.insert(1, &newt, "newt", 9);
         assert_eq!(names.get(1, &newt), Some(("newt", 9)));
-        names.retain_visible(1, &[newt]);
+        names.retain_visible(1, None, &[newt]);
         assert_eq!(names.get(1, &newt), Some(("newt", 9)));
     }
 

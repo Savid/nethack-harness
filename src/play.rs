@@ -840,6 +840,7 @@ impl<T: Terminal> Play<T> {
             answered: &self.answered,
         };
         let rendered = self.renderer.render(&scene);
+        self.names.clear_stale();
         self.fresh.clear();
         self.answered.clear();
         match rendered {
@@ -937,7 +938,7 @@ impl<T: Terminal> Play<T> {
         };
         let entities = &mut self.renderer.routes.entities;
         self.memory.entities(view, entities);
-        self.names.retain_visible(level.id, entities);
+        self.names.retain_visible(level.id, view.hero, entities);
     }
 
     /// Names each monster in view by farlook. A name is kept while the monster stays on its square looking the
@@ -1095,7 +1096,6 @@ fn refused_search(kind: Kind, outcome: &Outcome) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::level::Inspection;
     use crate::screen::View;
     use crate::testkit::{STATUS1, STATUS2, ScriptedTerm, map, screen, view};
     use crate::types::{COLS, Cell, Colour, Grid, MAP_ROWS, NoTime, NoTimeWhy, ROWS};
@@ -1331,38 +1331,131 @@ mod tests {
         ));
     }
 
+    /// The farlook prompt and answer naming the `d` at the cursor `name`, drawn over `data`.
+    fn farlook_on(data: &Data, name: &str) -> [View; 2] {
+        [
+            data.clone()
+                .message("Pick a monster, object or location.")
+                .view(),
+            data.clone()
+                .message(&format!("d        a dog or other canine ({name})"))
+                .view(),
+        ]
+    }
+
+    fn farlooks(play: &Play<ScriptedTerm>) -> usize {
+        sent(play).iter().filter(|keys| *keys == ";").count()
+    }
+
     #[test]
-    fn names_never_come_from_another_monster_square_or_turn() {
-        let mut views = vec![start().view()];
-        views.extend(farlook("tame little dog"));
-        views.extend(farlook("jackal"));
-        views.push(stairs());
-        let mut play = play(views);
-        play.look();
-        let unlooked = start().moved((6, 36), (6, 37), 2).view();
-        play.term.views = vec![unlooked.clone()];
-        play.memory.hold_inventory(Some(2));
-        let reply = play.look();
+    fn a_name_follows_only_a_move_its_look_alone_could_make_away_from_the_hero() {
+        // Named on turn 1: the pet at 32,5 and the jackal at 36,6, the hero at 32,6.
+        let named = || {
+            let mut views = vec![start().view()];
+            views.extend(farlook("tame little dog"));
+            views.extend(farlook("jackal"));
+            views.push(stairs());
+            let mut game = play(views);
+            game.look();
+            game
+        };
+        // The jackal steps to 37,6, the only `d` of its look that moved, 5 squares off: its name follows, from
+        // the turn it was looked at, and nothing is sent.
+        let mut game = named();
+        let before = sent(&game).len();
+        game.term.views = vec![start().moved((6, 36), (6, 37), 2).view()];
+        game.memory.hold_inventory(Some(2));
+        let reply = game.look();
         assert!(has_line(
             &reply.text,
-            "monsters: d tame little dog (looked T:1) 32,5 adjacent k; d 37,6 5 away"
+            "monsters: d tame little dog (looked T:1) 32,5 adjacent k; d jackal (looked T:1) 37,6 5 away"
         ));
-        // The farlook the game showed no prompt for is closed with an Escape all the same.
-        assert_eq!(sent(&play)[5..], [";", "\u{1b}"]);
-        let jackal = Pos::new(6, 37);
-        let inspection = Inspection {
-            description: "jackal".to_owned(),
-            turn: Some(1),
-            glyph: 'd',
-            shade: unlooked.shade(jackal),
-        };
-        play.memory
-            .current_mut()
-            .unwrap()
-            .inspections
-            .insert(jackal, inspection);
-        play.term.views = vec![unlooked];
-        assert!(!play.look().text.contains("jackal"));
+        assert_eq!(sent(&game).len(), before);
+        // To 34,6, 2 squares from the hero, it is looked at again, and a look that names it otherwise says the
+        // carried name was stale.
+        let mut game = named();
+        let near = start().moved((6, 36), (6, 34), 2);
+        let mut views = vec![near.view()];
+        views.extend(farlook_on(&near, "coyote"));
+        views.push(near.view());
+        game.term.views = views;
+        game.memory.hold_inventory(Some(2));
+        let looked = farlooks(&game);
+        let reply = game.look();
+        assert_eq!(farlooks(&game), looked + 1);
+        assert!(reply.text.contains("d coyote 34,6 2 away"));
+        assert!(has_line(
+            &reply.text,
+            "stale names: d 34,6 jackal (looked T:1), a look now says coyote"
+        ));
+        assert!(!game.look().text.contains("stale names"));
+        // Carried 5 squares off, the name is looked at again once the hero comes within 2 of it.
+        let mut game = named();
+        let carried = start().moved((6, 36), (6, 37), 2);
+        game.term.views = vec![carried.view()];
+        game.memory.hold_inventory(Some(2));
+        game.look();
+        let close = carried.moved((6, 32), (6, 35), 2).cursor(6, 35);
+        let mut views = vec![close.view()];
+        views.extend(farlook_on(&close, "jackal"));
+        views.push(close.view());
+        game.term.views = views;
+        game.memory.hold_inventory(Some(2));
+        let looked = farlooks(&game);
+        let reply = game.look();
+        assert_eq!(farlooks(&game), looked + 1, "{reply:?}");
+        assert!(reply.text.contains("d jackal 37,6 2 away"));
+        // A monster of the same look the last screen already showed, never named, does not take the name of one
+        // that left beside it.
+        let mut two = start();
+        two.set(6, 38, 'd');
+        two.fg[6][38] = two.fg[6][36];
+        let mut views = vec![two.view()];
+        views.extend(farlook_on(&two, "tame little dog"));
+        views.extend(farlook_on(&two, "jackal"));
+        views.push(
+            two.clone()
+                .message("Pick a monster, object or location.")
+                .view(),
+        );
+        views.push(two.clone().message("").view());
+        views.push(two.clone().message("").view());
+        let mut game = play(views);
+        let first = game.look();
+        assert!(
+            first.text.contains("d jackal 36,6 4 away; d 38,6 6 away"),
+            "{first:?}"
+        );
+        let mut left = two.clone();
+        left.set(6, 36, '.');
+        left.fg[6][36] = left.fg[6][35];
+        let left = left.turn(1, 2);
+        game.term.views = vec![left.view(); 4];
+        game.memory.hold_inventory(Some(2));
+        let reply = game.look();
+        assert!(!reply.text.contains("jackal"), "{reply:?}");
+        // Two of one look move within reach of each other: neither name follows.
+        let mut two = start();
+        two.set(6, 38, 'd');
+        two.fg[6][38] = two.fg[6][36];
+        let mut views = vec![two.view()];
+        views.extend(farlook_on(&two, "tame little dog"));
+        views.extend(farlook_on(&two, "jackal"));
+        views.extend(farlook_on(&two, "jackal"));
+        views.push(two.view());
+        let mut game = play(views);
+        game.look();
+        let crossed = two.moved((6, 36), (6, 37), 2).moved((6, 38), (6, 39), 2);
+        let mut views = vec![crossed.view()];
+        views.extend(farlook_on(&crossed, "jackal"));
+        views.extend(farlook_on(&crossed, "jackal"));
+        views.push(crossed.view());
+        game.term.views = views;
+        game.memory.hold_inventory(Some(2));
+        let looked = farlooks(&game);
+        let reply = game.look();
+        assert_eq!(farlooks(&game), looked + 2, "{reply:?}");
+        assert!(!reply.text.contains("looked T:1) 37"));
     }
 
     #[test]
