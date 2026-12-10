@@ -11,7 +11,9 @@ use std::fs::{File, OpenOptions, Permissions};
 use std::io::{ErrorKind, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -328,7 +330,7 @@ fn answer(
         // A connection that sends nothing, such as a liveness probe, gets no reply.
         Ok(0) => return false,
         Ok(_) => match parse_request(line) {
-            Ok(request) => handle(play, &request),
+            Ok(request) => guarded(|| handle(play, &request)),
             Err(why) => (Reply::message(ExitCode::Usage, why), false),
         },
         Err(e) => {
@@ -352,6 +354,31 @@ fn answer(
         Err(e) => {
             log(format_args!("cannot write a reply: {e}"));
             exit && !closed
+        }
+    }
+}
+
+/// The last panic's message and place, as the panic hook (`cli::panic_hook`) records it.
+pub static PANICKED: Mutex<String> = Mutex::new(String::new());
+
+/// Runs `answer`, turning a panic in it into a reply with code 1 that names the panic, so the client gets an
+/// answer and the daemon serves on; the panic's text is in the log too.
+fn guarded(answer: impl FnOnce() -> (Reply, bool)) -> (Reply, bool) {
+    match std::panic::catch_unwind(AssertUnwindSafe(answer)) {
+        Ok(answered) => answered,
+        Err(_) => {
+            let why = PANICKED
+                .lock()
+                .map_or_else(|e| e.into_inner().clone(), |s| s.clone());
+            let why = if why.is_empty() {
+                "panicked".to_owned()
+            } else {
+                why
+            };
+            (
+                Reply::message(ExitCode::Failed, format!("the harness failed: {why}")),
+                false,
+            )
         }
     }
 }
@@ -504,6 +531,19 @@ mod tests {
             cmd,
             ..Request::default()
         }
+    }
+
+    #[test]
+    fn a_panic_in_a_command_is_a_reply_that_names_it() {
+        crate::cli::panic_hook(false);
+        let (reply, exit) = guarded(|| panic!("a screen the decoder did not expect"));
+        assert_eq!((reply.code, exit), (ExitCode::Failed, false));
+        assert!(
+            reply.text.contains("a screen the decoder did not expect")
+                && reply.text.contains("daemon.rs"),
+            "{}",
+            reply.text
+        );
     }
 
     #[test]

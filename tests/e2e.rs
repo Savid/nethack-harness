@@ -1438,3 +1438,111 @@ fn schema_describes_every_command_without_a_daemon_and_request_sends_one() {
         64
     );
 }
+
+/// A reply reaches standard output when that output is a non-blocking one that is full as the client writes: the
+/// client waits for it to drain rather than exit with the reply's code and nothing printed, which reads as a
+/// command that said nothing at all.
+#[test]
+fn a_reply_waits_out_a_full_non_blocking_output() {
+    use std::io::Read;
+    use std::os::fd::OwnedFd;
+    let dir = scratch("e2e-full-out");
+    let server = FakeTerminalServer::start(&dir, SCREEN, vec![]);
+    let session = Session::new(&dir, server.path());
+    assert_eq!(code(&session.run(&["look"])), 0);
+    let (reader, writer) = UnixStream::pair().expect("a socket pair");
+    writer.set_nonblocking(true).expect("non-blocking");
+    let fill = [b'x'; 4096];
+    let mut filled = 0;
+    loop {
+        match (&writer).write(&fill) {
+            Ok(n) => filled += n,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+            Err(e) => panic!("filling the output: {e}"),
+        }
+    }
+    let child = session
+        .command(&["--json", "look"])
+        .stdout(Stdio::from(OwnedFd::from(writer)))
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run the client");
+    std::thread::sleep(Duration::from_millis(300));
+    let mut drained = Vec::new();
+    (&reader)
+        .read_to_end(&mut drained)
+        .expect("drain the output");
+    let out = child.wait_with_output().expect("the client ends");
+    let reply = &drained[filled.min(drained.len())..];
+    let parsed: Result<serde_json::Value, _> = serde_json::from_slice(reply);
+    assert!(
+        out.status.code() == Some(0) && parsed.is_ok_and(|r| r["code"] == 0),
+        "exit {:?}, {} bytes after the filler, stderr {:?}",
+        out.status.code(),
+        reply.len(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A client failure of its own is a reply object on standard output too, with the end of the daemon's log: a
+/// daemon that closes the connection without a reply leaves `--json` with code 1 and the cause in the text.
+#[test]
+fn a_reply_lost_by_the_daemon_is_said_on_standard_output() {
+    use std::os::unix::net::UnixListener;
+    let dir = scratch("e2e-lost");
+    let session = Session::new(&dir, &dir.join("terminal.sock"));
+    std::fs::create_dir_all(&session.dir).expect("the session directory");
+    std::fs::write(
+        session.dir.join("log"),
+        "nethack-harness: the last thing the daemon said\n",
+    )
+    .expect("the log");
+    let listener = UnixListener::bind(session.socket()).expect("a daemon's socket");
+    let daemon = std::thread::spawn(move || {
+        if let Ok((stream, _)) = listener.accept() {
+            let mut line = String::new();
+            let _ = BufReader::new(&stream).read_line(&mut line);
+        }
+    });
+    let out = session.run(&["--json", "look"]);
+    let _ = daemon.join();
+    let reply: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    let text = reply["text"].as_str().unwrap_or_default();
+    assert!(
+        code(&out) == 1
+            && reply["code"] == 1
+            && text.contains("without a reply")
+            && text.contains("the last thing the daemon said"),
+        "exit {}, stdout {:?}, stderr {:?}",
+        code(&out),
+        stdout(&out),
+        stderr(&out)
+    );
+}
+
+/// A reply the client cannot print at all is said on standard error and in the session's log, under code 6, not
+/// passed off as the reply's own code with nothing printed.
+#[test]
+fn an_unprintable_reply_is_code_6_and_said_in_the_log() {
+    use std::os::fd::OwnedFd;
+    let dir = scratch("e2e-unprinted");
+    let server = FakeTerminalServer::start(&dir, SCREEN, vec![]);
+    let session = Session::new(&dir, server.path());
+    assert_eq!(code(&session.run(&["look"])), 0);
+    let (reader, writer) = UnixStream::pair().expect("a socket pair");
+    drop(reader);
+    let out = session
+        .command(&["--json", "look"])
+        .stdout(Stdio::from(OwnedFd::from(writer)))
+        .output()
+        .expect("run the client");
+    let log = std::fs::read_to_string(session.dir.join("log")).unwrap_or_default();
+    assert!(
+        code(&out) == 6
+            && stderr(&out).contains("cannot print the reply")
+            && log.contains("cannot print the reply"),
+        "exit {}, stderr {:?}, log {log:?}",
+        code(&out),
+        stderr(&out)
+    );
+}

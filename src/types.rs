@@ -265,6 +265,9 @@ pub enum ExitCode {
     Closed = 4,
     /// The game has not started taking input yet.
     Held = 5,
+    /// The client could not print the reply, or the daemon's code was out of range; standard error and the
+    /// session's log say which.
+    Unprinted = 6,
     /// The command line or request was malformed.
     Usage = 64,
 }

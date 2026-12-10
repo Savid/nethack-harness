@@ -117,6 +117,7 @@ pub fn schema() -> Value {
             "3": "the game is over; facts.end holds the end messages",
             "4": "the terminal is closed or unreachable",
             "5": "the game has not started taking input yet",
+            "6": "the client could not print the reply, or the daemon's code was out of range; standard error and the session's log say which",
             "64": "the request was malformed",
         },
         "commands": commands,
