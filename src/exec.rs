@@ -441,6 +441,7 @@ impl Executor {
             }
         }
         let after_run = self.after_run;
+        let ended_before = io.term.view().ended;
         // The prompt the previous key answered, while further keys may extend its answer.
         let mut open: Option<Phase> = None;
         let mut i = 0;
@@ -453,6 +454,13 @@ impl Executor {
             if io.term.view().phase() == Phase::More && keys[i] != b' ' {
                 self.page(io)?;
                 open = None;
+            }
+            // A game that ended under these keys takes none of the rest, which were written for play: an escape
+            // left over answered the first disclosure question as `q`, which stops the end's printing (end.c
+            // done_stopprint), so no tombstone, farewell or score list ever showed the death. The end is paged
+            // as finish_game pages it.
+            if !ended_before && io.term.view().ended {
+                return Ok(Stop::GameOver);
             }
             let view = io.term.view();
             let phase = view.phase();
@@ -2568,6 +2576,26 @@ mod tests {
         // On the last screen, paging again sends nothing.
         let again = Executor::default().finish_game(&mut term, &mut memory);
         assert_eq!((again.stop, term.sent.len()), (Stop::GameOver, 6));
+    }
+
+    #[test]
+    fn keys_left_when_the_game_ends_are_not_sent_to_its_end() {
+        let (mut term, mut memory) = start(vec![
+            at(3, 400),
+            asking("You die...--More--"),
+            asking("Do you want your possessions identified? [ynq] (n)"),
+            asking("Do you want to see your attributes? [ynq] (n)"),
+            tombstone(),
+            blank_page(),
+            score_list(),
+        ]);
+        let outcome = Executor::default().run(&mut term, &mut memory, &keys(b"s\x1bs\x1b"));
+        assert_eq!(sent(&term), ["s", " ", "n", "n", " ", " "]);
+        assert_eq!(outcome.stop, Stop::GameOver);
+        assert_eq!(
+            memory.end().and_then(|end| end.death.as_deref()),
+            Some("killed by a jackal")
+        );
     }
 
     #[test]
