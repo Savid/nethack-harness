@@ -255,7 +255,8 @@ impl Memory {
 
     /// The entities in a normal-play view, row then column, written into `out`. A square the screen shows blank
     /// where the level remembers what the screen showed there is a monster drawn blank, such as a ghost, unless
-    /// the hero is blind or more than `BLANKS_MAX` squares show so.
+    /// the hero is blind, more than `BLANKS_MAX` squares show so, or a farlook of the blank answered terrain
+    /// (`blank_terrain`): the game's own word that nothing stands there.
     pub fn entities(&self, view: &View, out: &mut Vec<Entity>) {
         out.clear();
         if !view.normal || view.engulfed {
@@ -266,7 +267,15 @@ impl Memory {
         let mut blanks = 0;
         for pos in (0..MAP_SQUARES).map(Pos::from_index) {
             let glyph = view.ch(pos);
-            let blank = glyph == ' ' && sighted && level.is_some_and(|l| l.remembered_shown(pos));
+            let blank = glyph == ' '
+                && sighted
+                && level.is_some_and(|l| {
+                    l.remembered_shown(pos)
+                        && !l
+                            .inspections
+                            .get(&pos)
+                            .is_some_and(|i| i.glyph == ' ' && blank_terrain(&i.description))
+                });
             // Only these glyphs can be entities; the rest are skipped before the costlier checks below.
             let candidate = blank
                 || matches!(glyph, '+' | 'I' | '`' | '0'..='5')
@@ -634,6 +643,16 @@ impl Memory {
         }
         self.pets.push(name.to_owned());
     }
+}
+
+/// Whether a farlook's description of a square drawn blank names terrain, not a monster: the game draws stone,
+/// the dark part of a room and the unexplored blank (defsym.h `S_stone`, `S_unexplored`), and a farlook of one
+/// answers that ("can be many things (stone)"), where a monster drawn blank, such as a ghost, answers its name.
+fn blank_terrain(description: &str) -> bool {
+    matches!(
+        description.trim(),
+        "stone" | "dark part of a room" | "unexplored" | "unexplored area" | "dark area"
+    )
 }
 
 /// Whether a sentence is something the game says about the hero's square: `There is … here` (a trap there among
