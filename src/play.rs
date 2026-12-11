@@ -2388,6 +2388,30 @@ mod tests {
     }
 
     #[test]
+    fn a_blank_the_game_names_as_stone_is_no_monster_and_blocks_no_route() {
+        // Seat 1 of run_099c6ec6 on fakewiz1, 11 Dec: its farlook of a blank square at T23704 answered "can be many
+        // things (stone)", and the harness carried "stone (looked T:23704) (shown blank) 44,16" as a monster, so
+        // 59 walks to the fake tower's moat square stopped "blocked by a monster at 44,16".
+        let floor = [" ------- ", " |..@..| ", " ------- "];
+        let stone = [" ------- ", " |..@ .| ", " ------- "];
+        let mut play = play(vec![
+            map("", &stone, 2, 4),
+            map("Pick a monster, object or location.", &stone, 2, 4),
+            map("          can be many things (stone)", &stone, 2, 4),
+        ]);
+        play.memory.ingest(&map("", &floor, 2, 4));
+        let reply = play.look();
+        assert!(!reply.text.contains("monsters:"), "{}", reply.text);
+        play.term.views.push(map("", &stone, 2, 4));
+        let reply = play.go("6,2", Ground::Dry, None, &SquareSet::new());
+        assert!(
+            !reply.text.contains("blocked by a monster"),
+            "{}",
+            reply.text
+        );
+    }
+
+    #[test]
     fn a_refused_search_says_what_the_game_said_and_a_repeat_that_it_showed_nothing() {
         // The game answers the first search with its refusal and the next ones with nothing, the message line
         // cleared, the turn counter where it was.

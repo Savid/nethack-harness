@@ -350,8 +350,9 @@ The parts, in order:
   once its monster is within 2 squares. `(looked T:n)` marks a name from an earlier turn. A square the screen shows blank where this level remembers terrain or an
   object the screen showed is a monster drawn blank, such as a ghost: it is listed as its farlook name and
   `(shown blank)` in place of its glyph (`monsters: Jay's ghost (shown blank) 50,18 adjacent l`), is named by
-  farlook, blocks routes and stops walks and rests as any monster does. None is listed while the hero is blind, nor
-  when more than 8 such squares show, as after the map was forgotten.
+  farlook, blocks routes and stops walks and rests as any monster does. None is listed while the hero is blind,
+  when more than 8 such squares show, as after the map was forgotten, nor where the square's farlook answered
+  terrain, such as `can be many things (stone)`.
 - **`stale names:`**, after `monsters:` and only when it happened: a carried name, or one a move would have
   carried, that the fresh look of a monster within 2 squares of the hero named otherwise, as `d 34,6 jackal (looked T:1), a look now
   says coyote`.
