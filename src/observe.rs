@@ -832,18 +832,27 @@ fn place_notes(notes: &mut Vec<String>, reading: &mut Vec<String>) {
     reading.extend(notes.drain(..).take(room));
 }
 
-/// The text inside the last pair of parentheses holding no others: a farlook's `(floating eye)`.
+/// The text inside the last top-level pair of parentheses, nested ones kept: a farlook's `(floating eye)`, and
+/// stock's `(green slime, can't move (paralyzed or sleeping or busy))` whole, not the state's own group. The
+/// class text before it may hold parentheses of its own (`useful item (pick-axe, key, lamp...)`); the description
+/// is the last group. An unbalanced message falls back to the last group holding no others.
 fn last_parenthesised(message: &str) -> Option<&str> {
-    let mut end = message.len();
-    while let Some(close) = message[..end].rfind(')') {
-        if let Some(open) = message[..close].rfind(['(', ')'])
-            && message[open..].starts_with('(')
-        {
-            return Some(&message[open + 1..close]);
+    let close = message.rfind(')')?;
+    let mut depth = 0;
+    for (i, c) in message[..=close].char_indices().rev() {
+        match c {
+            ')' => depth += 1,
+            '(' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&message[i + 1..close]);
+                }
+            }
+            _ => {}
         }
-        end = close;
     }
-    None
+    let open = message[..close].rfind('(')?;
+    Some(&message[open + 1..close])
 }
 
 /// The sentences of a message: each ends at `.`, `!` or `?` (or a closing quote after one) followed by white
@@ -1657,6 +1666,35 @@ mod tests {
         );
         assert_eq!(seen.as_ref().and_then(|i| i.turn), Some(400));
         assert_eq!(seen.map(|i| i.glyph), Some('e'));
+    }
+
+    #[test]
+    fn a_farlooks_description_is_its_last_group_whole() {
+        for (message, want) in [
+            // Stock 5.0's farlook of a monster that can't move: the name, not the state's own group.
+            (
+                "P  a pudding or ooze (green slime, can't move (paralyzed or sleeping or busy)) [seen: normal vision]",
+                "green slime, can't move (paralyzed or sleeping or busy)",
+            ),
+            (
+                "c  a cockatrice (cockatrice, asleep) [seen: normal vision]",
+                "cockatrice, asleep",
+            ),
+            (
+                "c  a cockatrice (peaceful cockatrice) [seen: normal vision]",
+                "peaceful cockatrice",
+            ),
+            ("e  a floating eye (floating eye)", "floating eye"),
+            // A class text with parentheses of its own.
+            (
+                "(  useful item (pick-axe, key, lamp...) (pick-axe)",
+                "pick-axe",
+            ),
+            // A truncated message falls back to the last group holding no others.
+            ("P  a pudding or ooze (green slime (asleep)", "asleep"),
+        ] {
+            assert_eq!(last_parenthesised(message), Some(want), "{message}");
+        }
     }
 
     #[test]
