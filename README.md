@@ -73,8 +73,8 @@ is reported. An escape that ends text typed into a free-text prompt sends the se
 since the first only clears what was typed.
 
 `go` takes `x,y`, `<`, `>`, a map glyph, a kind listed under `seen:` (`door`, `open door`, `altar`,
-`fountain`, `dart trap`, …) or `frontier`, and walks to the nearest match by known route. For a closed door it
-walks to a square beside it. `frontier` walks to the nearest group of frontier squares, and at the end of a known
+`fountain`, `sink`, `dart trap`, …) or `frontier`, and walks to the nearest match by known route. For a closed door
+it walks to a square beside it. `frontier` walks to the nearest group of frontier squares, and at the end of a known
 corridor follows the corridor on. In a group, it walks to the farthest square that no walked square touches. When
 the hero has walked beside every square of the group, such as the next strip of a dark room, it walks to the square
 that shows the most unknown squares around it, the nearest of those first. A frontier square that only a step the
@@ -363,8 +363,8 @@ The parts, in order:
   the hero was neither blind nor hallucinating: the farlook name of the square when it was looked at showing the
   same glyph and colour or `(not looked at)`, such as for one seen only during a walk, square and `T:n`, the turn
   it was seen there: `sea monsters: giant eel 41,9 T:812; (not looked at) 16,7 T:790`.
-- **`seen:`**: remembered stairs, traps, altars, fountains, water, lava, doors, and squares that may be a door or
-  an object, grouped by kind (glyph and name). Kinds with fewest squares come first, so a kind seen on one square
+- **`seen:`**: remembered stairs, traps, altars, fountains, sinks, water, lava, doors, and squares that may be a door
+  or an object, grouped by kind (glyph and name). Kinds with fewest squares come first, so a kind seen on one square
   is never hidden by one seen on hundreds; kinds with as many squares go by their nearest square. Each kind lists
   its nearest three squares by route with the route length, `(no route)` or `(blocked)`, then `+N more` of that
   kind: `seen: > down stairs 60,12 (no route); + door 32,7 (adjacent j), 30,5 (1); } water 33,6 (adjacent l),

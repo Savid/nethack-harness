@@ -486,8 +486,11 @@ impl Level {
     }
 
     /// The name of the remembered feature at `p`; a liquid is named by its colour, a trap by what the game said.
+    /// A `{` is a sink when drawn white, as the game draws every sink, and a fountain otherwise: NetHack 5.0 draws
+    /// a fountain bright blue.
     pub fn kind(&self, p: Pos) -> Option<&str> {
         match self.terrain(p)? {
+            '{' if self.colour(p) == Some(Base::White) => Some("sink"),
             '}' => Some(
                 self.colour(p)
                     .and_then(liquid_name)
@@ -1274,6 +1277,20 @@ mod tests {
         assert_eq!(observed(&g, 2, 3).kind(at(2, 4)), Some("lava"));
         paint(&mut g, 2, 4, Colour::Green, false);
         assert_eq!(observed(&g, 2, 3).kind(at(2, 4)), Some("water or lava"));
+    }
+
+    #[test]
+    fn a_white_brace_is_a_sink_and_a_bright_blue_one_a_fountain() {
+        // NetHack 5.0's tty draws a sink in white, bold on the default colour with 8 colours or SGR 97 with 16, and
+        // a fountain in bright blue (defsym.h).
+        let mut g = map(&["", "   @{{{"]);
+        paint(&mut g, 2, 4, Colour::Default, true);
+        paint(&mut g, 2, 5, Colour::BrightWhite, false);
+        paint(&mut g, 2, 6, Colour::Blue, true);
+        let level = observed(&g, 2, 3);
+        assert_eq!(level.kind(at(2, 4)), Some("sink"));
+        assert_eq!(level.kind(at(2, 5)), Some("sink"));
+        assert_eq!(level.kind(at(2, 6)), Some("fountain"));
     }
 
     #[test]
