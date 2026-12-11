@@ -839,8 +839,13 @@ fn place_notes(notes: &mut Vec<String>, reading: &mut Vec<String>) {
 fn last_parenthesised(message: &str) -> Option<&str> {
     let close = message.rfind(')')?;
     let mut depth = 0;
+    // An engraving's text is quoted inside the group (`(engraving with dust: "Elb(ereth")`): its parentheses
+    // are text, not groups.
+    let mut quoted = false;
     for (i, c) in message[..=close].char_indices().rev() {
         match c {
+            '"' => quoted = !quoted,
+            _ if quoted => {}
             ')' => depth += 1,
             '(' => {
                 depth -= 1;
@@ -1689,6 +1694,11 @@ mod tests {
             (
                 "(  useful item (pick-axe, key, lamp...) (pick-axe)",
                 "pick-axe",
+            ),
+            // Parentheses inside an engraving's quoted text are text.
+            (
+                "`  engraving (engraving with dust: \"Elb(ereth\")",
+                "engraving with dust: \"Elb(ereth\"",
             ),
             // A truncated message falls back to the last group holding no others.
             ("P  a pudding or ooze (green slime (asleep)", "asleep"),
