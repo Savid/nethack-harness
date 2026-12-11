@@ -343,7 +343,9 @@ The parts, in order:
   offers. Menus, `--More--` windows and the end of the game print `screen (MODE):` and the screen rows instead of
   the map.
 - **`monsters:`**, above the map: glyph, farlook name, `pet` when highlighted, square, and distance or `adjacent K`
-  (the move key toward it). A name lasts while the monster stays on its square looking the same, and follows it
+  (the move key toward it). The farlook name is the farlook's last parenthesised group, whole, with the game's own
+  words for the monster's state kept (`green slime, can't move (paralyzed or sleeping or busy)`, `peaceful
+  cockatrice`). A name lasts while the monster stays on its square looking the same, and follows it
   to a new square only when that move is the one its look could have made: exactly one monster of that glyph,
   colour and pet highlight left within 2 squares, exactly one arrived on a square the last screen did not show it
   on, and it stands more than 2 squares from the hero; any other move is looked at again, and so is a carried name
