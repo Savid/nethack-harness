@@ -487,8 +487,10 @@ fn prompt_continues(line: &str, row: &str, cursor: Pos, r: usize) -> bool {
     };
     let first = row.split(' ').next().unwrap_or("");
     // A map row starts with a space too, column 0 being no square's: one led by a space carries a word, or the
-    // item question's own `?*]` where its `or` ended the row above, never map like ` |..]`.
-    let worded = !spaced || first == "?*]" || first.chars().any(|c| c.is_alphanumeric());
+    // item question's own `?*]` where its `or` ended the row above, never map like ` |..]`, ` d..]` or ` -K-]`,
+    // whose monsters are letters. A wrapped letter list such as `[a-cf` holds a `-` but does not start with one.
+    let map = first.starts_with('-') || first.contains(['|', '.', '#', '}']);
+    let worded = !spaced || first == "?*]" || first.chars().any(|c| c.is_alphanumeric()) && !map;
     worded
         && usize::from(cursor.y) == r
         && (row.contains(']') || TEXT_PROMPTS.iter().any(|p| line.contains(p)))
@@ -1045,8 +1047,17 @@ mod tests {
         assert_eq!((v.message_rows, v.phase()), (2, Phase::Item));
         // A map row led by a space and ending in `]`, under a full row with the cursor past it (the hero unseen,
         // or a position being picked), is map.
-        let v = testkit::view(&scr(full, &[" |..]", " |...| "]), 1, 5);
-        assert_eq!(v.message_rows, 1);
+        for map in [" |..]", " |.d]", " d..]", " -K-]"] {
+            let v = testkit::view(&scr(full, &[map, " |...| "]), 1, 5);
+            assert_eq!(v.message_rows, 1, "{map}");
+        }
+        // A question that fills the row with its letters on the next keeps them.
+        let ask = format!(
+            "What do you want to {}?",
+            "a".repeat(COLS - 1 - "What do you want to ?".len())
+        );
+        let v = testkit::view(&scr(&ask, &[" [a-cf or ?*] ", " |.@.| "]), 1, 14);
+        assert_eq!((v.message_rows, v.obj.as_deref()), (2, Some("a-cf")));
         // Under a line that does not fill its row, a row starting with a space is map.
         let short = &full[..COLS - 2];
         let v = testkit::view(&scr(short, &[" or ?*] ", " |.@.| "]), 1, 8);
