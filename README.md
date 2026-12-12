@@ -132,7 +132,7 @@ levitation or flying the game spends most moves there on turbulence and leaves t
 place.`, `You can't control your movements very well.`, `It's hard to walk in thin air.`): a walk tries the step
 again, a turn each, up to 20 times, while that is all the game said, and its step count counts squares moved.
 
-`go --avoid X,Y TARGET`, repeated for up to 64 squares, routes around those squares as it routes around
+`go --avoid X,Y TARGET`, repeated for up to 1680 squares (every square of the map), routes around those squares as it routes around
 monsters. The harness reads the map, not the game's rules, so it cannot know that a square is a trap door, inside
 a monster's reach, or part of a crowd the caller will not walk into: the caller names them. The target itself is
 never avoided, so naming the square the walk ends on changes nothing. Of the squares a target matches, such as
@@ -261,7 +261,7 @@ in the client is said the same way.
 
 ## Socket API
 
-A program may talk to the daemon directly. Connect to `<dir>/sock`, write one JSON request line (at most 8192
+A program may talk to the daemon directly. Connect to `<dir>/sock`, write one JSON request line (at most 32768
 bytes, all of it within 2 s), read one JSON reply line. One request per connection; requests are served one at a
 time, in order.
 
@@ -281,7 +281,7 @@ time, in order.
 
 `keys` uses the escape syntax above. Each command takes exactly its own fields: `send` requires `keys` and takes an
 optional `guard` and `at`, `go` requires `target` (at most 64 bytes) and takes an optional `ground` (`"dry"`, `"wet"` as
-`go --wet`, `"lava"` as `go --lava` or `"inland"` as `go --inland`) and `avoid` (up to 64 squares as `x,y`), `rest` requires `count` (1 to 200), `explore` requires `count` (legs, 1
+`go --wet`, `"lava"` as `go --lava` or `"inland"` as `go --inland`) and `avoid` (up to 1680 squares as `x,y`, every square of the map), `rest` requires `count` (1 to 200), `explore` requires `count` (legs, 1
 to 30), `go`, `rest` and `explore` take an optional `near` (1 to 80, as `--near`), `fight` requires `direction`,
 `count` (attacks, 1 to 20) and `hp` (0 to 9999), `learn` requires `rows` and `colours`, and any other field is
 refused with code 64. `nethack-harness schema` prints each command's fields as JSON Schema, and `nethack-harness
