@@ -1244,6 +1244,32 @@ mod tests {
             "{}",
             reply.text
         );
+        // A tumble the game reports with anything else, a monster's bite here, stops the walk after its one try.
+        let bitten = [
+            air.clone(),
+            air.clone()
+                .message("You tumble in place.  The soldier ant bites!")
+                .turn(1, 2),
+        ];
+        let mut bit = self::play(bitten.iter().map(Data::view).collect());
+        bit.show();
+        let reply = bit.go("7,15", Ground::Dry, None, &SquareSet::new());
+        assert_eq!(
+            sent(&bit).iter().filter(|keys| *keys == "my").count(),
+            1,
+            "{}",
+            reply.text
+        );
+        assert!(
+            reply
+                .text
+                .lines()
+                .next()
+                .unwrap()
+                .contains("now at 9,17; stopped: the hero did not arrive where expected"),
+            "{}",
+            reply.text
+        );
         // A cloud is passable but lightning strikes from it, so a route crosses air where it can: west from 7,14
         // to 1,14 the clouds at 3,14 to 5,14 lie on the straight line, and the air below them is as short.
         let level = play.memory.current().unwrap();
