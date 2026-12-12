@@ -2,7 +2,7 @@
 //! lines, the hero and map cells.
 
 use crate::glyphs::{self, Conditions, Shade, contains_ignore_case, find_word, is_word};
-use crate::types::{Grid, MAP_SQUARES, Pos, ROWS};
+use crate::types::{COLS, Grid, MAP_SQUARES, Pos, ROWS};
 
 /// What the game is waiting for, judged from the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -474,12 +474,20 @@ fn continues(line: &str, row: &str) -> bool {
 /// Whether `row`, screen row `r`, ends a prompt split from `line` above it whatever its first word: the game
 /// splits a long prompt at a space and waits with the cursor just after its text, as after `?*] ` when an object
 /// prompt's letters push its `[… or ?*]` onto the next row, which would otherwise read as map. The row closes the
-/// prompt's bracket; a menu's footer, which the cursor also waits after, ends a window instead.
+/// prompt's bracket, or carries the text typed after a free-text question; a menu's footer, which the cursor also
+/// waits after, ends a window instead. Where `line` fills its 79 columns and the split's space fell in the 80th,
+/// the row starts with that space: seat 3 of run_42a89ae7 was asked "What do you want to stash in a bag containing
+/// 2 items? [f-mopr-txA-CEG-ILMP-RTW" over " or ?*]" on 12 Dec, and with no prompt read the next call's keys
+/// answered it.
 fn prompt_continues(line: &str, row: &str, cursor: Pos, r: usize) -> bool {
-    let first = row.split(' ').next().unwrap_or("");
     let end = row.trim_end().chars().count();
+    let row = match row.strip_prefix(' ') {
+        Some(rest) if line.chars().count() >= COLS - 1 && !rest.starts_with(' ') => rest,
+        _ => row,
+    };
+    let first = row.split(' ').next().unwrap_or("");
     usize::from(cursor.y) == r
-        && row.contains(']')
+        && (row.contains(']') || TEXT_PROMPTS.iter().any(|p| line.contains(p)))
         && footer(row).is_none()
         && !line.is_empty()
         && !first.is_empty()
@@ -1000,6 +1008,37 @@ mod tests {
         assert_eq!(v.obj.as_deref(), Some("$bdf-hjn-vxyA-CHJMN"));
         assert_eq!(v.phase(), Phase::Item);
         assert!(v.hero.is_none());
+        // Split where the 80th column is the space, which the row below starts with, as seat 3 of run_42a89ae7
+        // was asked on 12 Dec.
+        let full =
+            "What do you want to stash in a bag containing 2 items? [f-mopr-txA-CEG-ILMP-RTW";
+        assert_eq!(full.len(), COLS - 1);
+        let v = testkit::view(&scr(full, &[" or ?*] ", " ---- ", " |.@.| "]), 1, 8);
+        assert_eq!(v.message_rows, 2);
+        assert_eq!(v.msg, format!("{full} or ?*]"));
+        assert_eq!(v.obj.as_deref(), Some("f-mopr-txA-CEG-ILMP-RTW"));
+        assert_eq!(v.phase(), Phase::Item);
+        assert!(v.hero.is_none());
+        // A yes/no question split so is one too.
+        let eat = format!(
+            "There is {} here; eat it?",
+            "a".repeat(COLS - 1 - "There is  here; eat it?".len())
+        );
+        let v = testkit::view(&scr(&eat, &[" [ynq] (n) ", " |.@.| "]), 1, 11);
+        assert_eq!((v.message_rows, v.yn.as_deref()), (2, Some("ynq")));
+        // So is a free-text answer whose typed space fell in the 80th column.
+        for q in [
+            "For what do you wish? ",
+            "What do you want to burn into the floor here? ",
+        ] {
+            let typed = format!("{q}{}", "x".repeat(COLS - 1 - q.len()));
+            let v = testkit::view(&scr(&typed, &[" blessed +2 gray dragon scale mail"]), 1, 34);
+            assert_eq!((v.message_rows, v.phase()), (2, Phase::Text), "{q}");
+        }
+        // Under a line that does not fill its row, a row starting with a space is map.
+        let short = &full[..COLS - 2];
+        let v = testkit::view(&scr(short, &[" or ?*] ", " |.@.| "]), 1, 8);
+        assert_eq!(v.message_rows, 1);
         // Answered, the letter follows on the same row, and the prompt still holds the screen.
         let v = testkit::view(&scr(first, &["?*] m", " ---- ", " |.@.| "]), 1, 5);
         assert_eq!(v.message_rows, 2);
