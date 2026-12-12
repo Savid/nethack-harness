@@ -303,6 +303,14 @@ impl Level {
             let cell = view.grid.cell(p);
             let ch = cell.ch;
             let colour = shade(cell.fg, cell.bold);
+            // Open air draws as a cyan blank, as the Plane of Air shows it in sight and the Plane of Water inside its
+            // bubbles: ground a route may cross. Any other blank is nothing seen.
+            if ch == ' ' && colour.base == Base::Cyan && !blind && Some(p) != view.hero {
+                self.seen.insert(p);
+                self.forget_told(p);
+                self.remember_square(p, '.', colour, None, false);
+                continue;
+            }
             if Some(p) == view.hero || ch == ' ' || is_warning(ch, colour) || ch == 'I' {
                 continue;
             }
@@ -414,8 +422,11 @@ impl Level {
         }
         self.object_squares.remove(p);
         // A gray `#` drawn over remembered floor, liquid or a trap is a cloud passing over it: no corridor replaces
-        // them, and the terrain under the cloud stays what it was.
+        // them, and the terrain under the cloud stays what it was. The Plane of Air keeps no memory of what the hero
+        // saw and draws every square out of sight as a gray `#`: there one is a cloud, or air out of sight, and is
+        // remembered as drawn.
         if ch == '#'
+            && !self.air()
             && !matches!(colour.base, Base::Green | Base::Cyan)
             && matches!(self.terrain[i], '.' | '}' | '^')
         {
@@ -478,6 +489,12 @@ impl Level {
         ] {
             set.remove(p);
         }
+    }
+
+    /// Whether this is the Plane of Air, where every gray `#` is a cloud: passable, but lightning strikes from it
+    /// and inside one the hero may be deafened and paralysed, so routes cross as few as they can (see `paths`).
+    pub fn air(&self) -> bool {
+        self.label == "Air"
     }
 
     /// Whether `p` is a corridor: a `#` not drawn green (tree) or cyan (sink, iron bars).
@@ -646,7 +663,8 @@ impl Level {
     }
 
     /// Fills `paths` with shortest routes from `start` over `squares` avoiding `occupied`: fewest refused steps,
-    /// then fewest remembered traps, then fewest steps, as the game's own travel prefers. A `Wet` search may also
+    /// then fewest remembered traps (on the Plane of Air, clouds count as traps), then fewest steps, as the game's
+    /// own travel prefers. A `Wet` search may also
     /// enter remembered water, a `Lava` search remembered water and lava, and of routes otherwise equal either takes
     /// the one with fewest steps into them. An `Inland` search enters no square beside remembered water.
     pub fn paths(
@@ -695,7 +713,7 @@ impl Level {
                 }
                 let step = (
                     refused + u16::from(refusing && self.refused.contains(&(p, key))),
-                    traps + u16::from(ch == Some('^')),
+                    traps + u16::from(ch == Some('^') || ch == Some('#') && self.air()),
                     length + 1,
                     wading + u16::from(water),
                 );

@@ -862,7 +862,7 @@ fn last_parenthesised(message: &str) -> Option<&str> {
 
 /// The sentences of a message: each ends at `.`, `!` or `?` (or a closing quote after one) followed by white
 /// space, never inside a quotation, so an engraving read-out stays whole.
-fn sentences(text: &str) -> impl Iterator<Item = &str> {
+pub(crate) fn sentences(text: &str) -> impl Iterator<Item = &str> {
     let mut at = 0;
     std::iter::from_fn(move || {
         let rest = text.get(at..)?.trim_start();
