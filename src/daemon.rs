@@ -21,10 +21,10 @@ use serde::{Deserialize, Serialize};
 use crate::level::Ground;
 use crate::link::Term;
 use crate::play::{KEYS_MAX, LEGS_MAX, Play, REST_MAX, SWINGS_MAX};
-use crate::types::{COLS, ExitCode, MAP_ROWS, Pos, Reply, SquareSet, unescape};
+use crate::types::{COLS, ExitCode, MAP_ROWS, MAP_SQUARES, Pos, Reply, SquareSet, unescape};
 
-/// Longest request line accepted, in bytes.
-const REQUEST_MAX: usize = 8192;
+/// Longest request line accepted, in bytes: room for a `go` that avoids every square of the map.
+const REQUEST_MAX: usize = 32768;
 /// Longest `go` target, in bytes.
 pub const TARGET_MAX: usize = 64;
 /// Most guard texts one `send` takes, and the longest one, in bytes.
@@ -36,8 +36,9 @@ pub const HP_MAX: u32 = 9999;
 pub const DIRECTIONS: &str = "hjklyubn";
 /// Largest `near` radius, in squares: the map's width.
 pub const NEAR_MAX: u8 = 80;
-/// Most squares one `go` may be told to avoid.
-pub const AVOID_MAX: usize = 64;
+/// Most squares one `go` may be told to avoid: every square of the map, since a caller may name every square of a
+/// level's lava, which run_ffc5143b's Dlvl 35 has 195 of.
+pub const AVOID_MAX: usize = MAP_SQUARES;
 /// Longest the daemon waits on one client to send its whole request, and again to take its whole reply.
 const CLIENT_TIMEOUT: Duration = Duration::from_secs(2);
 /// Longest one command keeps sending to the game; past it the command stops short.
@@ -561,6 +562,49 @@ mod tests {
             (Some(">"), Some(Ground::Inland))
         );
         assert!(read("{\"cmd\":\"go\",\"target\":\">\",\"ground\":\"deep\"}").is_err());
+    }
+
+    /// A `go` may avoid every square of the map in one request: a caller names a whole level's lava, 195 squares
+    /// on run_ffc5143b's Dlvl 35. With 200 of them, all far from the room but the square straight between the hero
+    /// and its target, the walk still routes, around that square.
+    #[test]
+    fn a_go_avoids_as_many_squares_as_the_map_has() {
+        let line = |squares: &[String]| {
+            format!(
+                "{{\"cmd\":\"go\",\"target\":\"1,3\",\"ground\":\"lava\",\"avoid\":{}}}\n",
+                serde_json::to_string(squares).unwrap()
+            )
+        };
+        let mut wall: Vec<String> = (10..20)
+            .flat_map(|y| (0..20).map(move |x| format!("{x},{y}")))
+            .take(199)
+            .collect();
+        wall.push("2,3".to_owned());
+        let go = read(&line(&wall)).unwrap();
+        let Ok(Checked::Go { avoid, .. }) = check(&go) else {
+            panic!("200 squares refused: {:?}", check(&go).err());
+        };
+        assert_eq!(avoid.len(), 200);
+        let room = crate::testkit::map("", &["", " .......", " ..@....", " ......."], 3, 3);
+        let mut play = Play::new(crate::testkit::ScriptedTerm::new(vec![room]));
+        let reply = play.go("1,3", Ground::Lava, None, &avoid);
+        let first = play.term_mut().sent.first().cloned().unwrap_or_default();
+        assert!(
+            first == b"my" || first == b"mb",
+            "first step {:?}; want round 2,3: {}",
+            String::from_utf8_lossy(&first),
+            reply.text
+        );
+        // Every square of the map fits one request line, and one more is refused.
+        let mut map: Vec<String> = (1..=MAP_ROWS)
+            .flat_map(|y| (0..COLS).map(move |x| format!("{x},{y}")))
+            .collect();
+        assert_eq!(map.len(), MAP_SQUARES);
+        let go = read(&line(&map)).unwrap();
+        assert!(matches!(check(&go), Ok(Checked::Go { avoid, .. }) if avoid.len() == MAP_SQUARES));
+        map.push("1,1".to_owned());
+        let go = read(&line(&map)).unwrap();
+        assert!(check(&go).unwrap_err().contains("at most 1680 squares"));
     }
 
     #[test]
