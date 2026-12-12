@@ -124,6 +124,14 @@ showed. A gray cloud draws as a corridor does, and a corridor square is never be
 doorway, so that `#` may be a cloud over lava the screen never showed uncovered. A cloud drawn over remembered floor,
 liquid or a trap leaves that terrain remembered.
 
+Open air draws as a cyan blank, in sight on the Plane of Air and inside the Plane of Water's bubbles: it is ground
+routes cross, and no frontier. The Plane of Air keeps no memory of what the hero saw, so every square out of sight
+draws as a gray `#` cloud: there each `#` is remembered as drawn, even over air, every one is passable, and a route
+crosses as few as it can before it is shortest, as it does traps, since lightning strikes from clouds. Without
+levitation or flying the game spends most moves there on turbulence and leaves the hero in place (`You tumble in
+place.`, `You can't control your movements very well.`, `It's hard to walk in thin air.`): a walk tries the step
+again, a turn each, up to 20 times, while that is all the game said, and its step count counts squares moved.
+
 `go --avoid X,Y TARGET`, repeated for up to 64 squares, routes around those squares as it routes around
 monsters. The harness reads the map, not the game's rules, so it cannot know that a square is a trap door, inside
 a monster's reach, or part of a crowd the caller will not walk into: the caller names them. The target itself is

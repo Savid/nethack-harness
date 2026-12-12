@@ -49,7 +49,7 @@ fn every_fixture_has_a_golden() {
             "no golden for {name}"
         );
     }
-    assert_eq!(fixture_names().len(), 59);
+    assert_eq!(fixture_names().len(), 61);
 }
 
 #[test]

@@ -6,7 +6,7 @@ use std::iter::repeat_n;
 use crate::glyphs::{Base, is_monster};
 use crate::level::{Level, Paths};
 use crate::link::{LinkError, Terminal};
-use crate::observe::{Entity, EntityKind, LookSource, Memory};
+use crate::observe::{Entity, EntityKind, LookSource, Memory, sentences};
 use crate::screen::{MenuEntry, POSITION_PROMPTS, Phase, Status, View, strip_more};
 use crate::types::{
     Answered, MAP_BOTTOM, MAP_SQUARES, MAP_TOP, NoTime, NoTimeWhy, Pos, SquareSet, escape_key,
@@ -686,6 +686,19 @@ impl Executor {
                 io.outcome.steps += 1;
                 news |= self.page(io)?;
             }
+            // On the Plane of Air, with neither levitation nor flying, the game spends three moves in four on
+            // turbulence and leaves the hero where it was (hack.c air_turbulence): the step is tried again, a turn
+            // each, while that is all the game said, so a walk there is not stopped by its first tumble. The news is
+            // the last try's: a tumble's message is no reason to stop.
+            let mut tumbles = 0;
+            while moving && !wet && tumbles < TUMBLES && {
+                let view = io.term.view();
+                view.hero == origin && view.phase() == Phase::Play && turbulence(&view.msg)
+            } {
+                news = self.send(io, keys)?;
+                tumbles += 1;
+                news |= self.page(io)?;
+            }
             if repeat {
                 untimed(io, prior, prior_turn, written);
             }
@@ -1099,6 +1112,27 @@ fn is_counted(keys: &[u8]) -> bool {
         _ => keys,
     };
     digits.first().is_some_and(u8::is_ascii_digit)
+}
+
+/// Tries of one step a walk makes while the Plane of Air's turbulence keeps the hero in place; at three in four,
+/// all of them fail about once in 300 steps.
+const TUMBLES: u32 = 20;
+
+/// Whether every sentence of `message` is one the Plane of Air's turbulence gives a move it spent in place.
+fn turbulence(message: &str) -> bool {
+    const SAID: [&str; 3] = [
+        "You tumble in place.",
+        "You can't control your movements very well.",
+        "It's hard to walk in thin air.",
+    ];
+    let mut any = false;
+    for sentence in sentences(strip_more(message)) {
+        if !SAID.contains(&sentence) {
+            return false;
+        }
+        any = true;
+    }
+    any
 }
 
 /// Whether `keys` start a run: travel `_`, `G`, or a shift-run.

@@ -1220,6 +1220,77 @@ mod tests {
     }
 
     /// Play over `views`, holding an inventory read on the first view's turn, so a look reads none.
+    /// The Plane of Air as stock NetHack 5.0 drew it on arrival: open air in sight is a cyan blank, and everything
+    /// out of sight a gray `#` cloud. A walk crosses the air, and a move the game spent on turbulence, which leaves
+    /// the hero in place, is tried again rather than stopping the walk.
+    #[test]
+    fn a_walk_on_the_plane_of_air_crosses_open_air_and_its_tumbles() {
+        let air = Data::load("air-arrival").message("");
+        let views = [
+            air.clone(),
+            air.clone().message("You tumble in place.").turn(1, 2),
+            air.walked(8, 16, Some(3), ' '),
+            air.walked(8, 16, Some(4), ' ')
+                .message("It's hard to walk in thin air."),
+            air.walked(7, 15, Some(5), ' '),
+        ];
+        let mut play = play(views.iter().map(Data::view).collect());
+        play.show();
+        let reply = play.go("7,15", Ground::Dry, None, &SquareSet::new());
+        assert_eq!(sent(&play)[..4], ["my", "my", "my", "my"], "{}", reply.text);
+        assert_eq!(
+            reply.text.lines().next(),
+            Some("go 7,15: 2 steps, 4 turns, now at 7,15; done"),
+            "{}",
+            reply.text
+        );
+        // A cloud is passable but lightning strikes from it, so a route crosses air where it can: west from 7,14
+        // to 1,14 the clouds at 3,14 to 5,14 lie on the straight line, and the air below them is as short.
+        let level = play.memory.current().unwrap();
+        let cloud = Pos::new(14, 4);
+        assert_eq!(level.terrain(cloud), Some('#'));
+        assert!(level.passable(Pos::new(14, 1)) && level.passable(cloud));
+        let mut paths = crate::level::Paths::default();
+        level.paths(
+            Pos::new(14, 7),
+            &SquareSet::new(),
+            Ground::Dry,
+            crate::level::Squares::Known,
+            &mut paths,
+        );
+        let mut route = Vec::new();
+        assert!(paths.route(Pos::new(14, 1), &mut route));
+        assert!(
+            route.iter().all(|&p| level.terrain(p) == Some('.')),
+            "{route:?}"
+        );
+        // Air the screen draws as a gray `#` again, a cloud over it or out of sight, is a cloud.
+        let mut drift = air.walked(7, 15, Some(6), ' ');
+        drift.set(14, 1, '#');
+        drift.fg[14][1] = air.fg[1][0];
+        play.memory.ingest(&drift.view());
+        assert_eq!(
+            play.memory.current().unwrap().terrain(Pos::new(14, 1)),
+            Some('#')
+        );
+    }
+
+    /// The Plane of Water as stock NetHack 5.0 drew it on arrival: the bubble's air is a cyan blank inside water.
+    /// It is known ground, not a frontier for exploring to chase.
+    #[test]
+    fn a_bubble_on_the_plane_of_water_is_known_air() {
+        let mut play = play(vec![Data::load("water-arrival").view()]);
+        let reply = play.show();
+        assert!(
+            !reply.text.lines().any(|line| line.starts_with("frontier:")),
+            "{}",
+            reply.text
+        );
+        let level = play.memory.current().unwrap();
+        assert!(level.passable(Pos::new(15, 72)));
+        assert_eq!(level.terrain(Pos::new(15, 72)), Some('.'));
+    }
+
     fn play(views: Vec<View>) -> Play<ScriptedTerm> {
         let turn = views.first().and_then(|view| view.status.turn);
         let mut play = Play::new(ScriptedTerm::new(views));
