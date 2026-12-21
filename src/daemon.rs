@@ -2,7 +2,8 @@
 //! line per connection, in order, so play is serialised. It holds all game memory in RAM, has no timers, and writes
 //! only its log, on errors.
 //!
-//! Request: `{"cmd": "look"|"send"|"go"|"rest"|"explore"|"fight"|"learn"|"stop", "keys"?: str, "guard"?: [str], "at"?: [str],
+//! Request: `{"cmd": "look"|"send"|"go"|"rest"|"explore"|"fight"|"learn"|"stop", "keys"?: str, "repeat"?: {"keys": str,
+//! "times": u32}, "guard"?: [str], "at"?: [str],
 //! "target"?: str, "ground"?: "dry"|"wet"|"inland", "direction"?: str, "count"?: u32, "hp"?: u32, "near"?: int,
 //! "rows"?: [str], "colours"?: [str]}`; `keys` uses the escape syntax `\e \r \n \t \\ \xHH`. `schema` describes
 //! each command's request. Reply: `{"code": int, "text": str, "facts": {…}}`.
@@ -20,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::level::Ground;
 use crate::link::Term;
-use crate::play::{KEYS_MAX, LEGS_MAX, Play, REST_MAX, SWINGS_MAX};
+use crate::play::{KEYS_MAX, LEGS_MAX, Play, REPEAT_KEYS_MAX, REPEAT_MAX, REST_MAX, SWINGS_MAX};
 use crate::types::{COLS, ExitCode, MAP_ROWS, MAP_SQUARES, Pos, Reply, SquareSet, unescape};
 
 /// Longest request line accepted, in bytes: room for a `go` that avoids every square of the map.
@@ -76,7 +77,7 @@ impl Cmd {
     pub fn takes(self) -> &'static [&'static str] {
         match self {
             Cmd::Look | Cmd::Stop => &[],
-            Cmd::Send => &["keys", "guard", "at"],
+            Cmd::Send => &["keys", "repeat", "guard", "at"],
             Cmd::Go => &["target", "ground", "near", "avoid"],
             Cmd::Rest | Cmd::Explore => &["count", "near"],
             Cmd::Fight => &["direction", "count", "hp"],
@@ -106,7 +107,7 @@ fn avoided(squares: &[String]) -> Result<SquareSet, String> {
     Ok(out)
 }
 
-/// One request line: `keys` and optionally `guard` and `at` for `send`, `target` and optionally `ground` for `go`, `count`
+/// One request line: `keys` and optionally `repeat`, `guard` and `at` for `send`, `target` and optionally `ground` for `go`, `count`
 /// for `rest` and `explore`, optionally `near` for `go`, `rest` and `explore`, `direction`, `count` and `hp` for
 /// `fight`, and `rows` and `colours` for `learn`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -115,6 +116,8 @@ pub struct Request {
     pub cmd: Cmd,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keys: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<Repeat>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub guard: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -139,12 +142,21 @@ pub struct Request {
     pub colours: Option<Vec<String>>,
 }
 
+/// Keys a `send` types `times` times before its own keys.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Repeat {
+    pub keys: String,
+    pub times: u32,
+}
+
 /// A request whose arguments have been checked.
 #[derive(Debug)]
 pub enum Checked<'a> {
     Look,
     Send {
         keys: Vec<u8>,
+        repeat: Option<(Vec<u8>, u32)>,
         guard: &'a [String],
         at: &'a [String],
     },
@@ -179,6 +191,7 @@ pub enum Checked<'a> {
 pub fn check(request: &Request) -> Result<Checked<'_>, String> {
     let present = [
         ("keys", request.keys.is_some()),
+        ("repeat", request.repeat.is_some()),
         ("guard", request.guard.is_some()),
         ("at", request.at.is_some()),
         ("target", request.target.is_some()),
@@ -214,6 +227,22 @@ pub fn check(request: &Request) -> Result<Checked<'_>, String> {
                 keys if (1..=KEYS_MAX).contains(&keys.len()) => keys,
                 _ => return Err(format!("send takes 1 to {KEYS_MAX} keys")),
             };
+            let repeat = match &request.repeat {
+                None => None,
+                Some(repeat) => match (unescape(&repeat.keys)?, repeat.times) {
+                    (keys, times)
+                        if (1..=REPEAT_KEYS_MAX).contains(&keys.len())
+                            && (1..=REPEAT_MAX).contains(&times) =>
+                    {
+                        Some((keys, times))
+                    }
+                    _ => {
+                        return Err(format!(
+                            "repeat takes 1 to {REPEAT_KEYS_MAX} keys, 1 to {REPEAT_MAX} times"
+                        ));
+                    }
+                },
+            };
             let guard = request.guard.as_deref().unwrap_or_default();
             let text = |t: &String| {
                 (1..=GUARD_MAX).contains(&t.len()) && t.bytes().all(|b| matches!(b, b' '..=b'~'))
@@ -229,7 +258,12 @@ pub fn check(request: &Request) -> Result<Checked<'_>, String> {
                     ));
                 }
             }
-            Ok(Checked::Send { keys, guard, at })
+            Ok(Checked::Send {
+                keys,
+                repeat,
+                guard,
+                at,
+            })
         }
         Cmd::Go => match request.target.as_deref().map(str::trim) {
             Some(target) if (1..=TARGET_MAX).contains(&target.len()) => Ok(Checked::Go {
@@ -482,7 +516,20 @@ pub fn handle(play: &mut Play<Term>, request: &Request) -> (Reply, bool) {
     let reply = match (play.sync(), command) {
         (Err(e), _) => Reply::message(e.code(), e.to_string()),
         (Ok(()), Checked::Look) => play.look(),
-        (Ok(()), Checked::Send { keys, guard, at }) => play.send(&keys, guard, at),
+        (
+            Ok(()),
+            Checked::Send {
+                keys,
+                repeat,
+                guard,
+                at,
+            },
+        ) => play.send(
+            &keys,
+            repeat.as_ref().map(|(k, n)| (k.as_slice(), *n)),
+            guard,
+            at,
+        ),
         (
             Ok(()),
             Checked::Go {
@@ -782,6 +829,29 @@ mod tests {
     }
 
     #[test]
+    fn a_repeat_is_checked_for_its_keys_and_times() {
+        let send = |keys: &str, times: u32| Request {
+            cmd: Cmd::Send,
+            keys: Some("s".to_owned()),
+            repeat: Some(Repeat {
+                keys: keys.to_owned(),
+                times,
+            }),
+            ..Request::default()
+        };
+        assert!(
+            matches!(check(&send("ms\\e", 480)), Ok(Checked::Send { repeat: Some((k, 480)), .. }) if k == b"ms\x1b")
+        );
+        for (keys, times) in [("ms\\e", 0), ("ms\\e", 481), ("", 3), ("123456789", 3)] {
+            assert_eq!(
+                check(&send(keys, times)).err().as_deref(),
+                Some("repeat takes 1 to 8 keys, 1 to 480 times"),
+                "{keys:?} {times}"
+            );
+        }
+    }
+
+    #[test]
     fn arguments_are_checked_per_command() {
         assert!(check(&request(Cmd::Look)).is_ok());
         assert!(check(&request(Cmd::Send)).is_err());
@@ -841,7 +911,7 @@ mod tests {
         send.ground = Some(Ground::Wet);
         assert_eq!(
             check(&send).unwrap_err(),
-            "send takes only keys, guard and at"
+            "send takes only keys, repeat, guard and at"
         );
         let mut rest = request(Cmd::Rest);
         rest.count = Some(1);
@@ -869,7 +939,7 @@ mod tests {
         send.ground = None;
         assert_eq!(
             check(&send).unwrap_err(),
-            "send takes only keys, guard and at"
+            "send takes only keys, repeat, guard and at"
         );
     }
 }

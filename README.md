@@ -279,8 +279,18 @@ time, in order.
 {"cmd": "stop"}
 ```
 
+`repeat` types its keys (1 to 8) that many times (1 to 480) ahead of `keys`, as if written out before them; they do
+not count toward the 256 of `keys`. Where the game waits for a command, up to one repetition goes in one write, and
+an Escape only ever starts a write, so it meets a screen the harness read: a `--More--` before it is paged as it is
+for keys sent one by one. So every key of a write but its last must draw nothing, as `m` or a count digit does: a key
+that takes game time comes last in the repetition or just before an Escape. Twenty forced searches, then a sit:
+
+```json
+{"cmd": "send", "repeat": {"keys": "ms\\e", "times": 20}, "keys": "#sit\\r"}
+```
+
 `keys` uses the escape syntax above. Each command takes exactly its own fields: `send` requires `keys` and takes an
-optional `guard` and `at`, `go` requires `target` (at most 64 bytes) and takes an optional `ground` (`"dry"`, `"wet"` as
+optional `repeat`, `guard` and `at`, `go` requires `target` (at most 64 bytes) and takes an optional `ground` (`"dry"`, `"wet"` as
 `go --wet`, `"lava"` as `go --lava` or `"inland"` as `go --inland`) and `avoid` (up to 1680 squares as `x,y`, every square of the map), `rest` requires `count` (1 to 200), `explore` requires `count` (legs, 1
 to 30), `go`, `rest` and `explore` take an optional `near` (1 to 80, as `--near`), `fight` requires `direction`,
 `count` (attacks, 1 to 20) and `hp` (0 to 9999), `learn` requires `rows` and `colours`, and any other field is
