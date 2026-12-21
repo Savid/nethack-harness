@@ -143,7 +143,7 @@ pub struct Request {
 }
 
 /// Keys a `send` types `times` times before its own keys.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Repeat {
     pub keys: String,
@@ -825,6 +825,29 @@ mod tests {
         ] {
             send.guard = Some(guard);
             assert!(check(&send).unwrap_err().contains("guard takes"));
+        }
+    }
+
+    #[test]
+    fn a_repeat_is_checked_for_its_keys_and_times() {
+        let send = |keys: &str, times: u32| Request {
+            cmd: Cmd::Send,
+            keys: Some("s".to_owned()),
+            repeat: Some(Repeat {
+                keys: keys.to_owned(),
+                times,
+            }),
+            ..Request::default()
+        };
+        assert!(
+            matches!(check(&send("ms\\e", 480)), Ok(Checked::Send { repeat: Some((k, 480)), .. }) if k == b"ms\x1b")
+        );
+        for (keys, times) in [("ms\\e", 0), ("ms\\e", 481), ("", 3), ("123456789", 3)] {
+            assert_eq!(
+                check(&send(keys, times)).err().as_deref(),
+                Some("repeat takes 1 to 8 keys, 1 to 480 times"),
+                "{keys:?} {times}"
+            );
         }
     }
 

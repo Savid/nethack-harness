@@ -57,8 +57,9 @@ pub struct Action {
     pub near: Option<u8>,
     pub guard: Vec<String>,
     pub at: Vec<String>,
-    /// The keys' leading repeated part, `lead` bytes typed up to `unit` at a time where the game waits at play.
+    /// The length of the keys' repeated unit, typed up to a unit at a time where the game waits at play.
     pub unit: usize,
+    /// How many of the keys are the repeated lead.
     pub lead: usize,
 }
 
@@ -466,7 +467,7 @@ impl Executor {
             // Within a repeat, where the game waits at play with nothing open, up to a unit's length of keys goes
             // in one write; an Escape only ever starts a write, so it meets a screen that was read, a `--More--`
             // paged first as any key's is.
-            if i < action.lead && phase == Phase::Play && !view.more && !question(view) {
+            if i < action.lead && phase == Phase::Play {
                 let next = keys[i + 1..action.lead].iter().position(|&k| k == ESCAPE);
                 end = next.map_or(action.lead, |k| i + 1 + k).min(i + action.unit);
             }

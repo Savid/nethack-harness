@@ -12,9 +12,10 @@ use crate::view::{BLANK, Landmark, Names, Renderer, Scene, landmarks};
 
 /// Most keys one `send` takes.
 pub const KEYS_MAX: usize = 256;
-/// Most keys a `send`'s repeat takes, and most times it types them.
+/// Most keys a `send`'s repeat takes, and most times it types them: with `keys`, at most the 4096 bytes one write
+/// to the terminal takes, so a text prompt's batch of them stays one write.
 pub const REPEAT_KEYS_MAX: usize = 8;
-pub const REPEAT_MAX: u32 = 512;
+pub const REPEAT_MAX: u32 = 480;
 /// Most searches one `rest` takes.
 pub const REST_MAX: u32 = 200;
 /// Most steps one `go` takes.

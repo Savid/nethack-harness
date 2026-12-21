@@ -279,10 +279,11 @@ time, in order.
 {"cmd": "stop"}
 ```
 
-`repeat` types its keys that many times ahead of `keys`, as if written out before them, past the 256 keys a `send`
-takes. Where the game waits for a command, each repetition goes to it in one write, and an Escape only ever starts
-a write, so it meets a screen the harness read: a `--More--` before it is paged as it is for keys sent one by one.
-The repeated keys must open no prompt part way through. Twenty forced searches, then a sit:
+`repeat` types its keys (1 to 8) that many times (1 to 480) ahead of `keys`, as if written out before them; they do
+not count toward the 256 of `keys`. Where the game waits for a command, up to one repetition goes in one write, and
+an Escape only ever starts a write, so it meets a screen the harness read: a `--More--` before it is paged as it is
+for keys sent one by one. So every key of a write but its last must draw nothing, as `m` or a count digit does: a key
+that takes game time comes last in the repetition or just before an Escape. Twenty forced searches, then a sit:
 
 ```json
 {"cmd": "send", "repeat": {"keys": "ms\\e", "times": 20}, "keys": "#sit\\r"}

@@ -42,7 +42,7 @@ pub fn schema() -> Value {
                         "keys": {"type": "string", "minLength": 1, "description": format!("1 to {REPEAT_KEYS_MAX} keys, in the escape syntax of keys.")},
                         "times": {"type": "integer", "minimum": 1, "maximum": REPEAT_MAX},
                     },
-                    "description": "Keys typed this many times before keys, as if written out ahead of them. Where the game waits for a command, each repetition goes in one write, an Escape only at the start of one; the keys must open no prompt part way.",
+                    "description": "Keys typed this many times before keys, as if written out ahead of them. Where the game waits for a command, up to a repetition goes in one write and an Escape only ever starts one, so a key that takes game time must come last or just before an Escape: every key of a write but its last must draw nothing, as m or a count digit.",
                 },
                 "guard": {
                     "type": "array", "minItems": 1, "maxItems": GUARDS_MAX,
