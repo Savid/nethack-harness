@@ -280,10 +280,14 @@ time, in order.
 ```
 
 `repeat` types its keys (1 to 8) that many times (1 to 480) ahead of `keys`, as if written out before them; they do
-not count toward the 256 of `keys`. Where the game waits for a command, up to one repetition goes in one write, and
-an Escape only ever starts a write, so it meets a screen the harness read: a `--More--` before it is paged as it is
-for keys sent one by one. So every key of a write but its last must draw nothing, as `m` or a count digit does: a key
-that takes game time comes last in the repetition or just before an Escape. Twenty forced searches, then a sit:
+not count toward the 256 of `keys`. Where the game waits for a command, up to eight repetitions go in one write
+while the writes show nothing, and an Escape only ever starts a repetition's write. A write that shows a message
+reports the messages its moves wrote over, and the rest go a repetition a write, each Escape meeting a screen the
+harness read: a `--More--` before it is paged as it is for keys sent one by one. Within a write of several
+repetitions, a `--More--` a repetition's move raised takes the next repetition's Escape. The game reads the same
+keys however they are written, so a repeat leaves the same game whatever its writes were. So every key of a
+repetition but its last must draw nothing, as `m` or a count digit does: a key that takes game time comes last in
+the repetition or just before an Escape. Twenty forced searches, then a sit:
 
 ```json
 {"cmd": "send", "repeat": {"keys": "ms\\e", "times": 20}, "keys": "#sit\\r"}

@@ -23,6 +23,8 @@ pub const IDLE_SEARCHES: u32 = 3;
 pub const NO_TIME_ANSWERS: usize = 8;
 
 const ESCAPE: u8 = 0x1b;
+/// How many units of a repeat go in one write while its writes show nothing.
+const BATCH_UNITS: usize = 8;
 const REDRAW: u8 = 0x12;
 
 /// What an action does: send the caller's keys, one byte at a time so each prompt is seen before the key that
@@ -443,6 +445,9 @@ impl Executor {
         let ended_before = io.term.view().ended;
         // The prompt the previous key answered, while further keys may extend its answer.
         let mut open: Option<Phase> = None;
+        // Whether a repeat still goes several units a write: until a write shows a message or leaves the game
+        // anywhere but at play, from where it goes a unit a write as before.
+        let mut batching = true;
         let mut i = 0;
         while i < keys.len() {
             // A `--More--` takes every key but space, return and escape and drops it (getline.c
@@ -465,11 +470,20 @@ impl Executor {
             let phase = view.phase();
             let mut end = i + 1;
             // Within a repeat, where the game waits at play with nothing open, up to a unit's length of keys goes
-            // in one write; an Escape only ever starts a write, so it meets a screen that was read, a `--More--`
-            // paged first as any key's is.
+            // in one write, or `BATCH_UNITS` units while the writes show nothing: each write waits for the game to
+            // read it, and a quiet repeat's turns took a write each. The game reads the same keys either way, so
+            // a repeat leaves its game the same whatever its writes were. An Escape only ever starts a write, so a
+            // `--More--` a unit's move raised meets that Escape, as it does a unit at a time.
             if i < action.lead && phase == Phase::Play {
-                let next = keys[i + 1..action.lead].iter().position(|&k| k == ESCAPE);
-                end = next.map_or(action.lead, |k| i + 1 + k).min(i + action.unit);
+                let units = if batching { BATCH_UNITS } else { 1 };
+                let mut seen = 0;
+                let next = keys[i + 1..action.lead].iter().position(|&k| {
+                    seen += usize::from(k == ESCAPE);
+                    seen == units
+                });
+                end = next
+                    .map_or(action.lead, |k| i + 1 + k)
+                    .min(i + action.unit * units);
             }
             if question(view) {
                 let prompt = strip_more(&view.msg).trim();
@@ -501,8 +515,37 @@ impl Executor {
             // after an escape gets the second itself.
             let cancelled = (phase == Phase::Text && keys[end - 1] == ESCAPE)
                 .then(|| strip_more(&view.msg).trim().to_owned());
+            let batched = end - i > action.unit;
+            let before = if batched {
+                strip_more(&view.msg).trim().to_owned()
+            } else {
+                String::new()
+            };
             io.term.send(&keys[i..end]).map_err(Stop::Link)?;
             io.outcome.steps += (end - i) as u32;
+            // A write of several units reports the messages its moves wrote over before it ended, as a write a
+            // unit at a time read each, and gives way to a unit a write once it shows any.
+            if batched {
+                let shown = io
+                    .term
+                    .cleared()
+                    .iter()
+                    .map(|text| strip_more(text).trim())
+                    .filter(|text| !text.is_empty());
+                let mut quiet = true;
+                for text in shown.filter(|text| *text != before) {
+                    quiet = false;
+                    io.outcome.message(text.to_owned());
+                }
+                let view = io.term.view();
+                if !quiet
+                    || !strip_more(&view.msg).trim().is_empty()
+                    || view.phase() != Phase::Play
+                    || view.more
+                {
+                    batching = false;
+                }
+            }
             self.take(io);
             if let Some(prompt) = cancelled {
                 let view = io.term.view();
@@ -2291,9 +2334,47 @@ mod tests {
             at(3, 402),
             at(3, 402),
         ]);
-        let action = guarded_keys(b"q", Some((b"ms\x1b", 2)), &[], &[]);
+        let action = guarded_keys(b"q", Some((b"ms\x1b", 10)), &[], &[]);
         Executor::default().run(&mut term, &mut memory, &action);
-        assert_eq!(sent(&term), ["ms", " ", "\u{1b}ms", "\u{1b}", "q"]);
+        let first = format!("ms{}", "\u{1b}ms".repeat(7));
+        assert_eq!(
+            sent(&term),
+            [first.as_str(), " ", "\u{1b}ms", "\u{1b}ms", "\u{1b}", "q"]
+        );
+    }
+
+    /// A quiet repeat goes several units a write, and a write that shows a message reports what its moves wrote
+    /// over, then gives way to a unit a write.
+    #[test]
+    fn a_quiet_repeat_goes_several_units_a_write_and_reports_what_it_wrote_over() {
+        let (mut term, mut memory) = start(vec![
+            at(3, 400),
+            at(3, 408),
+            room(3, 12, 409, "The newt bites!", None),
+            at(3, 410),
+            at(3, 411),
+            at(3, 411),
+        ]);
+        term.blanked = vec![
+            vec![],
+            vec![
+                "The newt misses!".to_owned(),
+                "The newt bites!--More--".to_owned(),
+            ],
+        ];
+        let action = guarded_keys(b"", Some((b"ms\x1b", 19)), &[], &[]);
+        let outcome = Executor::default().run(&mut term, &mut memory, &action);
+        let eight = format!("ms{}", "\u{1b}ms".repeat(7));
+        let next = "\u{1b}ms".repeat(8);
+        assert_eq!(
+            sent(&term)[..4],
+            [eight.as_str(), next.as_str(), "\u{1b}ms", "\u{1b}ms"]
+        );
+        assert!(
+            outcome.messages.iter().any(|m| m == "The newt misses!"),
+            "{:?}",
+            outcome.messages
+        );
     }
 
     /// At the prompt it names, `at` sends the keys as any other send does.

@@ -557,6 +557,11 @@ pub trait Terminal {
     fn view(&self) -> &View;
     /// Whether the game wrote to the message rows of the current view since the last `send`.
     fn message_written(&self) -> bool;
+    /// The message line's texts the game blanked during the last `send`, oldest first: messages a send of several
+    /// moves showed and wrote over before it ended.
+    fn cleared(&self) -> &[String] {
+        &[]
+    }
     fn prompts(&self) -> &PromptContext;
 }
 
@@ -660,6 +665,10 @@ impl Terminal for Term {
 
     fn message_written(&self) -> bool {
         self.vt.message_written(usize::from(self.view.message_rows))
+    }
+
+    fn cleared(&self) -> &[String] {
+        self.vt.cleared()
     }
 
     fn prompts(&self) -> &PromptContext {

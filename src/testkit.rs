@@ -50,6 +50,9 @@ pub struct ScriptedTerm {
     pub sent: Vec<Vec<u8>>,
     /// Errors to return from upcoming sends, first first; `None` sends normally.
     pub failures: Vec<Option<LinkError>>,
+    /// The message lines each upcoming send blanks, first first.
+    pub blanked: Vec<Vec<String>>,
+    cleared: Vec<String>,
     prompts: PromptContext,
 }
 
@@ -60,6 +63,8 @@ impl ScriptedTerm {
             views,
             sent: Vec::new(),
             failures: Vec::new(),
+            blanked: Vec::new(),
+            cleared: Vec::new(),
             prompts: PromptContext::default(),
         }
     }
@@ -77,6 +82,11 @@ impl Terminal for ScriptedTerm {
             return Err(error);
         }
         self.sent.push(keys.to_vec());
+        self.cleared = if self.blanked.is_empty() {
+            Vec::new()
+        } else {
+            self.blanked.remove(0)
+        };
         if self.views.len() > 1 {
             self.views.remove(0);
         }
@@ -89,6 +99,10 @@ impl Terminal for ScriptedTerm {
 
     fn message_written(&self) -> bool {
         true
+    }
+
+    fn cleared(&self) -> &[String] {
+        &self.cleared
     }
 
     fn prompts(&self) -> &PromptContext {

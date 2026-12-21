@@ -87,7 +87,13 @@ pub struct Vt {
     utf8_len: usize,
     complete: bool,
     touched: u32,
+    /// The message line's texts blanked since `clear_touched`, oldest first, at most `CLEARED_MOST`: what a batch
+    /// of keys showed and then wrote over.
+    cleared: Vec<String>,
 }
+
+/// How many blanked message lines a `Vt` keeps between reads.
+const CLEARED_MOST: usize = 32;
 
 impl Default for Vt {
     fn default() -> Vt {
@@ -114,6 +120,7 @@ impl Vt {
             utf8_len: 0,
             complete: false,
             touched: ALL_ROWS,
+            cleared: Vec::with_capacity(CLEARED_MOST),
         }
     }
 
@@ -144,6 +151,12 @@ impl Vt {
 
     pub fn clear_touched(&mut self) {
         self.touched = 0;
+        self.cleared.clear();
+    }
+
+    /// The message line's texts blanked since `clear_touched`, oldest first.
+    pub fn cleared(&self) -> &[String] {
+        &self.cleared
     }
 
     /// Whether any of the first `rows` rows was written since `clear_touched`: an untouched message line holds
@@ -258,6 +271,9 @@ impl Vt {
 
     /// Blanks columns `x0..x1` of row `y`, stopping at the row's end.
     fn blank(&mut self, y: usize, x0: usize, x1: usize) {
+        if y == 0 && x0 == 0 {
+            self.keep_message();
+        }
         self.touch(y);
         self.grid.cells[y][x0..x1.min(COLS)].fill(Cell::BLANK);
     }
@@ -265,6 +281,15 @@ impl Vt {
     fn blank_rows(&mut self, from: usize, to: usize) {
         for y in from..to {
             self.blank(y, 0, COLS);
+        }
+    }
+
+    /// Keeps the message line's text as it is about to be blanked, unless it is blank.
+    fn keep_message(&mut self) {
+        let text: String = self.grid.cells[0].iter().map(|c| c.ch).collect();
+        let text = text.trim();
+        if !text.is_empty() && self.cleared.len() < CLEARED_MOST {
+            self.cleared.push(text.to_owned());
         }
     }
 
@@ -586,6 +611,17 @@ mod tests {
         vt.feed(b"\x1b[1;1H\x1b[K");
         assert!(vt.touched & 1 != 0);
         assert!(vt.message_written(1));
+    }
+
+    #[test]
+    fn a_blanked_message_line_is_kept_until_read() {
+        let mut vt = Vt::new();
+        vt.feed(b"\x1b[2J\x1b[HThe newt bites!");
+        vt.clear_touched();
+        vt.feed(b"\x1b[H\x1b[KYou hit the newt!\x1b[H\x1b[K\x1b[5;1H\x1b[K");
+        assert_eq!(vt.cleared(), ["The newt bites!", "You hit the newt!"]);
+        vt.clear_touched();
+        assert!(vt.cleared().is_empty());
     }
 
     #[test]
