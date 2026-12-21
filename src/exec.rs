@@ -57,6 +57,9 @@ pub struct Action {
     pub near: Option<u8>,
     pub guard: Vec<String>,
     pub at: Vec<String>,
+    /// The keys' leading repeated part, `lead` bytes typed up to `unit` at a time where the game waits at play.
+    pub unit: usize,
+    pub lead: usize,
 }
 
 /// Which observations changed and ended an action, as bit flags: the status line other than turn, HP and Pw (or
@@ -288,7 +291,7 @@ impl Executor {
         } else {
             io.memory.begin(view);
             match action.kind {
-                Kind::Keys => self.type_keys(&mut io, &action.keys, &action.guard, &action.at),
+                Kind::Keys => self.type_keys(&mut io, action),
                 Kind::Farlook => self.farlook(&mut io, action),
                 Kind::LookHere => self.look_here(&mut io, action),
                 Kind::Fight => self.swing(&mut io, action),
@@ -415,13 +418,8 @@ impl Executor {
     /// to the key that ends it. A `--More--` in the way is paged first, so the keys reach what waits behind it.
     /// Each key that meets a prompt is recorded against it. A prompt whose text holds one of `guard` gets none of
     /// the keys left: they stop there, unsent.
-    fn type_keys(
-        &mut self,
-        io: &mut Io,
-        keys: &[u8],
-        guard: &[String],
-        at: &[String],
-    ) -> Result<Stop, Stop> {
+    fn type_keys(&mut self, io: &mut Io, action: &Action) -> Result<Stop, Stop> {
+        let (keys, guard, at) = (&action.keys[..], &action.guard[..], &action.at[..]);
         // Keys written for a prompt do something else where that prompt never opened: the direction of a zap
         // walks the hero when the wand is gone, and a `>` meant as down is the stairs. `at` says where the keys
         // belong, and nothing is sent anywhere else.
@@ -465,6 +463,13 @@ impl Executor {
             let view = io.term.view();
             let phase = view.phase();
             let mut end = i + 1;
+            // Within a repeat, where the game waits at play with nothing open, up to a unit's length of keys goes
+            // in one write; an Escape only ever starts a write, so it meets a screen that was read, a `--More--`
+            // paged first as any key's is.
+            if i < action.lead && phase == Phase::Play && !view.more && !question(view) {
+                let next = keys[i + 1..action.lead].iter().position(|&k| k == ESCAPE);
+                end = next.map_or(action.lead, |k| i + 1 + k).min(i + action.unit);
+            }
             if question(view) {
                 let prompt = strip_more(&view.msg).trim();
                 // A guard keeps a choice from being answered yes; `n` and escape decline it and still go, or a
@@ -1152,6 +1157,8 @@ fn action(kind: Kind, keys: &[u8], steps: u32, target: Option<Pos>) -> Action {
         near: None,
         guard: Vec::new(),
         at: Vec::new(),
+        unit: 1,
+        lead: 0,
     }
 }
 
@@ -1192,8 +1199,21 @@ pub fn keys(keys: &[u8]) -> Action {
 
 /// The caller's keys, sent only where one of `at` says the game waits, and stopping before any prompt whose text
 /// holds one of `guard`.
-pub fn guarded_keys(keys: &[u8], guard: &[String], at: &[String]) -> Action {
-    let mut action = action(Kind::Keys, keys, 1, None);
+pub fn guarded_keys(
+    keys: &[u8],
+    repeat: Option<(&[u8], u32)>,
+    guard: &[String],
+    at: &[String],
+) -> Action {
+    let mut action = action(Kind::Keys, &[], 1, None);
+    if let Some((unit, times)) = repeat {
+        for _ in 0..times {
+            action.keys.extend_from_slice(unit);
+        }
+        action.unit = unit.len();
+        action.lead = action.keys.len();
+    }
+    action.keys.extend_from_slice(keys);
     action.guard = guard.to_vec();
     action.at = at.to_vec();
     action
@@ -1353,6 +1373,8 @@ mod tests {
             route: route.iter().map(|&(y, x)| Pos::new(y, x)).collect(),
             wet: false,
             lava: false,
+            unit: 1,
+            lead: 0,
             near: None,
             guard: Vec::new(),
         }
@@ -2235,7 +2257,7 @@ mod tests {
                 asking("For what do you wish?"),
                 room(3, 12, 401, "", None),
             ]);
-            let action = guarded_keys(keys, &[], &want);
+            let action = guarded_keys(keys, None, &[], &want);
             let outcome = Executor::default().run(&mut term, &mut memory, &action);
             (sent(&term), outcome.stop)
         };
@@ -2256,6 +2278,23 @@ mod tests {
         assert_eq!(stop, Stop::Prompt);
     }
 
+    /// A repeat's keys go in writes of up to its unit where the game waits at play, an Escape only at the start
+    /// of one, so a `--More--` the search raised is paged before the Escape as it is for keys sent one by one.
+    #[test]
+    fn a_repeat_is_written_a_unit_at_a_time_and_pages_before_its_escape() {
+        let (mut term, mut memory) = start(vec![
+            at(3, 400),
+            asking("You find a hidden door.--More--"),
+            at(3, 401),
+            at(3, 402),
+            at(3, 402),
+            at(3, 402),
+        ]);
+        let action = guarded_keys(b"q", Some((b"ms\x1b", 2)), &[], &[]);
+        Executor::default().run(&mut term, &mut memory, &action);
+        assert_eq!(sent(&term), ["ms", " ", "\u{1b}ms", "\u{1b}", "q"]);
+    }
+
     /// At the prompt it names, `at` sends the keys as any other send does.
     #[test]
     fn at_the_prompt_it_names_the_keys_are_typed() {
@@ -2264,7 +2303,7 @@ mod tests {
             room(3, 12, 401, "", None),
         ]);
         let want = ["For what do you wish".to_owned()];
-        let action = guarded_keys(b"7 blessed wax candles\r", &[], &want);
+        let action = guarded_keys(b"7 blessed wax candles\r", None, &[], &want);
         let outcome = Executor::default().run(&mut term, &mut memory, &action);
         // The keys start with a digit, so a redraw follows the count they might have been.
         assert_eq!(sent(&term), ["7 blessed wax candles\r", "\u{12}"]);

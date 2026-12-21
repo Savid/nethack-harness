@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 
 use crate::daemon::{AVOID_MAX, DIRECTIONS, GUARD_MAX, GUARDS_MAX, HP_MAX, NEAR_MAX, TARGET_MAX};
-use crate::play::{KEYS_MAX, LEGS_MAX, REST_MAX, SWINGS_MAX};
+use crate::play::{KEYS_MAX, LEGS_MAX, REPEAT_KEYS_MAX, REPEAT_MAX, REST_MAX, SWINGS_MAX};
 use crate::types::{COLS, MAP_ROWS};
 
 /// The schema document.
@@ -35,6 +35,14 @@ pub fn schema() -> Value {
                 "keys": {
                     "type": "string", "minLength": 1,
                     "description": format!("1 to {KEYS_MAX} keys. Escapes: \\e Escape, \\r Enter, \\n, \\t, \\\\ and \\xHH for any byte; other characters must be ASCII."),
+                },
+                "repeat": {
+                    "type": "object", "additionalProperties": false, "required": ["keys", "times"],
+                    "properties": {
+                        "keys": {"type": "string", "minLength": 1, "description": format!("1 to {REPEAT_KEYS_MAX} keys, in the escape syntax of keys.")},
+                        "times": {"type": "integer", "minimum": 1, "maximum": REPEAT_MAX},
+                    },
+                    "description": "Keys typed this many times before keys, as if written out ahead of them. Where the game waits for a command, each repetition goes in one write, an Escape only at the start of one; the keys must open no prompt part way.",
                 },
                 "guard": {
                     "type": "array", "minItems": 1, "maxItems": GUARDS_MAX,
