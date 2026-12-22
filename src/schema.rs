@@ -4,7 +4,9 @@
 use serde_json::{Value, json};
 
 use crate::daemon::{AVOID_MAX, DIRECTIONS, GUARD_MAX, GUARDS_MAX, HP_MAX, NEAR_MAX, TARGET_MAX};
-use crate::play::{KEYS_MAX, LEGS_MAX, REPEAT_KEYS_MAX, REPEAT_MAX, REST_MAX, SWINGS_MAX};
+use crate::play::{
+    KEYS_MAX, LEGS_MAX, REPEAT_KEYS_MAX, REPEAT_MAX, REST_MAX, STEPS_MAX, SWINGS_MAX,
+};
 use crate::types::{COLS, MAP_ROWS};
 
 /// The schema document.
@@ -76,6 +78,15 @@ pub fn schema() -> Value {
                 },
             }),
             &["target"],
+        ),
+        command(
+            "steps",
+            "Walk the caller's own steps, one direction key each, then print the view. Stops short as go does. No square of the way need have been seen, and none is routed around.",
+            json!({
+                "keys": {"type": "string", "minLength": 1, "maxLength": STEPS_MAX, "pattern": format!("^[{DIRECTIONS}]*$"), "description": "A direction key a step, as in fight."},
+                "near": near,
+            }),
+            &["keys"],
         ),
         command(
             "rest",
@@ -159,6 +170,7 @@ mod tests {
             Cmd::Look,
             Cmd::Send,
             Cmd::Go,
+            Cmd::Steps,
             Cmd::Rest,
             Cmd::Explore,
             Cmd::Fight,
@@ -171,6 +183,7 @@ mod tests {
                 Cmd::Look
                 | Cmd::Send
                 | Cmd::Go
+                | Cmd::Steps
                 | Cmd::Rest
                 | Cmd::Explore
                 | Cmd::Fight

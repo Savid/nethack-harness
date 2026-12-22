@@ -1420,7 +1420,7 @@ fn schema_describes_every_command_without_a_daemon_and_request_sends_one() {
     assert_eq!(
         names,
         [
-            "look", "send", "go", "rest", "explore", "fight", "learn", "stop"
+            "look", "send", "go", "steps", "rest", "explore", "fight", "learn", "stop"
         ]
     );
 
