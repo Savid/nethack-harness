@@ -52,6 +52,7 @@ nethack-harness [--dir D] [--json] [--socket PATH] COMMAND
 | `look` | Print the view. Reads the inventory with `i` unless the one held is from this turn, names monsters by farlook and reads underfoot with `:` when needed; uses no game time. |
 | `send [--guard TEXT]… [--at TEXT]… KEYS` | Type 1 to 256 bytes, then print the view with the prompts they passed. Keys stop before a prompt whose text contains a `--guard` text, and go only where an `--at` text says they belong. |
 | `go [--wet\|--lava\|--inland] [--near N] [--avoid X,Y]… TARGET` | Walk the shortest known route to `TARGET`, at most 64 steps, then print the view. `--wet` lets the route step into remembered water; `--lava` into remembered water and lava; `--inland` keeps it off every square beside remembered water. `--avoid X,Y` keeps the route out of a square. |
+| `steps [--near N] KEYS` | Walk the caller's own steps, 1 to 64 direction keys (`hjklyubn`), then print the view. It stops as a `go` walk does; no square of the way need have been seen, and none is routed around. Its steps go without `go`'s `m` prefix, so the game says what lies on each square, but onto a monster drawn there. |
 | `rest [--near N] COUNT` | Search in place up to COUNT times (1 to 200), then print the view. |
 | `explore [--near N] LEGS` | Walk up to LEGS legs (1 to 30) of `go frontier`, then print the view. |
 | `fight DIR COUNT HP` | Attack toward `DIR` (one of `hjklyubn`) with `F` up to COUNT times (1 to 20), stopping once HP is at or below `HP` (0 to 9999), then print the view. |
@@ -146,7 +147,7 @@ being walked through it.
 blue `}`); the hero's own square may be one. When only a route beside water reaches the target, `go` sends nothing
 and says `every known route to TARGET passes beside water`.
 
-`--near N` on `go` or `rest` (1 to 80; options may come before or after the operand) narrows the monster stop to a
+`--near N` on `go`, `steps` or `rest` (1 to 80; options may come before or after the operand) narrows the monster stop to a
 radius the caller picks: a monster stops the walk or rest only when it is within N squares of the hero (the larger
 of the column and row distances), measured from where the hero is at each step. A monster counts when it comes
 into view inside the radius, or moves into it from outside; one already inside that moves a square does not. The
@@ -220,7 +221,7 @@ monster is shown at 23,4`, with the game's messages under `msg:`.
 `>` for each further page of the menu, then Escape. It takes no game time, and its lines are the view's
 `inventory:` line and `facts.inventory`.
 
-After `send`, `go`, `rest`, `explore` and `fight`, as with `look`, the daemon names new or moved monsters by farlook (`;`, at most
+After `send`, `go`, `steps`, `rest`, `explore` and `fight`, as with `look`, the daemon names new or moved monsters by farlook (`;`, at most
 eight per command; a name that follows its monster's move needs none) and reads underfoot with `:` where the hero stands on a square never seen, an object square, or
 a known engraving last read on an earlier turn, or a square the game has just reported an object reaching or leaving
 (an inventory line for something picked up, `You drop`, `You put`, or nothing there to pick up). Both take no game time and run only while the map waits for a
@@ -270,6 +271,7 @@ time, in order.
 {"cmd": "send", "keys": "Fh"}
 {"cmd": "go", "target": "frontier"}
 {"cmd": "go", "target": ">", "ground": "wet"}
+{"cmd": "steps", "keys": "lllnj", "near": 3}
 {"cmd": "rest", "count": 20}
 {"cmd": "rest", "count": 20, "near": 3}
 {"cmd": "send", "keys": "#pray\\ry", "guard": ["Are you sure you want to pray"]}
@@ -291,8 +293,8 @@ that takes game time comes last in the repetition or just before an Escape. Twen
 
 `keys` uses the escape syntax above. Each command takes exactly its own fields: `send` requires `keys` and takes an
 optional `repeat`, `guard` and `at`, `go` requires `target` (at most 64 bytes) and takes an optional `ground` (`"dry"`, `"wet"` as
-`go --wet`, `"lava"` as `go --lava` or `"inland"` as `go --inland`) and `avoid` (up to 1680 squares as `x,y`, every square of the map), `rest` requires `count` (1 to 200), `explore` requires `count` (legs, 1
-to 30), `go`, `rest` and `explore` take an optional `near` (1 to 80, as `--near`), `fight` requires `direction`,
+`go --wet`, `"lava"` as `go --lava` or `"inland"` as `go --inland`) and `avoid` (up to 1680 squares as `x,y`, every square of the map), `steps` requires `keys` (1 to 64 direction keys), `rest` requires `count` (1 to 200), `explore` requires `count` (legs, 1
+to 30), `go`, `steps`, `rest` and `explore` take an optional `near` (1 to 80, as `--near`), `fight` requires `direction`,
 `count` (attacks, 1 to 20) and `hp` (0 to 9999), `learn` requires `rows` and `colours`, and any other field is
 refused with code 64. `nethack-harness schema` prints each command's fields as JSON Schema, and `nethack-harness
 request JSON` sends such an object through the client. `rows` and `colours` are each 21 strings of 80 printable ASCII
@@ -430,7 +432,7 @@ terrain is forgotten, with its name and the notes underfoot that describe it.
 | `frontier` | object[] | `{x, y, steps}`. |
 | `stairs_up`, `stairs_down` | `[x, y]`? | Observed stairs on this level; told ones are only in `seen`. |
 | `inventory` | object? | `{turn?, lines[]}`, lines such as `a - a +0 scalpel (weapon in hand)`. |
-| `report` | object? | `{verb, done, stopped[], steps, legs?, wet?, told?, turns?, no_time?, no_time_why?, error?}` for `send`, `go`, `rest`, `explore` and `fight`; `steps` counts keys, steps, searches or attacks, and `legs` the legs `explore` walked; `wet` counts the steps `go --wet` sent into water, and `told`, present for every `go` that walked, the steps that entered squares that were told when the walk began. For a `rest` that saw the turn counter at its start and end, `no_time` counts the searches after which it read as before, and `no_time_why` lists what the screen showed with them, one `{searches, why, text?}` per distinct answer in the order first seen, at most eight: `why` is `message` or `prompt` with its `text`, `screen unchanged`, or `turn counter unchanged`. |
+| `report` | object? | `{verb, done, stopped[], steps, legs?, wet?, told?, turns?, no_time?, no_time_why?, error?}` for `send`, `go`, `steps`, `rest`, `explore` and `fight`; `steps` counts keys, steps, searches or attacks, and `legs` the legs `explore` walked; `wet` counts the steps `go --wet` sent into water, and `told`, present for every `go` that walked, the steps that entered squares that were told when the walk began. For a `rest` that saw the turn counter at its start and end, `no_time` counts the searches after which it read as before, and `no_time_why` lists what the screen showed with them, one `{searches, why, text?}` per distinct answer in the order first seen, at most eight: `why` is `message` or `prompt` with its `text`, `screen unchanged`, or `turn counter unchanged`. |
 | `answered` | object[] | `{prompt, key, text_entry?}`; `key` in escape syntax. |
 | `end` | object? | `{death?, lines[]}` once the game is over; `death` is the death line, verbatim. |
 

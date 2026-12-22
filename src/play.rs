@@ -176,6 +176,43 @@ impl<T: Terminal> Play<T> {
         }
     }
 
+    /// Walks the caller's own steps, 1 to `STEPS_MAX` direction keys as the request check allows, and stops as a
+    /// `go` walk does. The route is the caller's to judge: no square of it need have been seen, and none is routed
+    /// around.
+    pub fn steps(&mut self, keys: &str, near: Option<u8>) -> Reply {
+        let verb = match near {
+            Some(near) => format!("steps --near {near} {keys}"),
+            None => format!("steps {keys}"),
+        };
+        if let Some(reply) = self.prepare(&verb) {
+            return reply;
+        }
+        let view = self.term.view();
+        if view.phase() != Phase::Play {
+            return Reply::message(ExitCode::Failed, PROMPT_OPEN);
+        }
+        if view.engulfed {
+            return Reply::message(ExitCode::Failed, "steps is unavailable while engulfed");
+        }
+        let Some(mut at) = view.hero else {
+            return Reply::message(ExitCode::Failed, "the hero's square is not shown");
+        };
+        let mut route = Vec::with_capacity(keys.len());
+        for key in keys.bytes() {
+            let Some((_, to)) = at.neighbours().find(|&(k, _)| k == key) else {
+                return Reply::message(
+                    ExitCode::Failed,
+                    format!("step {} of {keys} leaves the map", route.len() + 1),
+                );
+            };
+            route.push(to);
+            at = to;
+        }
+        let mut action = exec::steps(route);
+        action.near = near;
+        self.execute(&verb, action)
+    }
+
     /// The walk toward `target` over `ground` along the known route, or why there is none. A walk to a frontier
     /// square at a corridor's end follows the corridor beyond it.
     fn walk_to(
@@ -1601,6 +1638,76 @@ mod tests {
         assert!(has_line(&reply.text, "msg: You hear a door open."));
         assert!(!reply.text.starts_with("send"));
         assert!(!play.look().text.contains("msg:"));
+    }
+
+    #[test]
+    fn steps_walks_the_callers_own_way_and_stops_as_a_go_does() {
+        // A dark room: nothing past the hero's square is drawn, so no go could name these squares.
+        let at = |x: usize, y: usize, turn: u32, message: &str, jackal: Option<(usize, usize)>| {
+            let mut rows = vec![vec![' '; 14]; 5];
+            rows[y - 1][x] = '@';
+            if let Some((x, y)) = jackal {
+                rows[y - 1][x] = 'd';
+            }
+            let rows: Vec<String> = rows.into_iter().map(String::from_iter).collect();
+            let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+            at_turn(message, &rows, y as u8, x as u8, turn)
+        };
+        let walked = |play: &Play<ScriptedTerm>| -> Vec<String> {
+            sent(play)
+                .into_iter()
+                .filter(|keys| "hjklyubnm".contains(&keys[..1]))
+                .collect()
+        };
+        let first = |reply: &Reply| reply.text.lines().next().unwrap().to_owned();
+        let mut all = play(vec![
+            at(2, 2, 400, "", None),
+            at(3, 2, 401, "", None),
+            at(4, 3, 402, "", None),
+            at(4, 4, 403, "", None),
+        ]);
+        let reply = all.steps("lnj", None);
+        assert_eq!(walked(&all), ["l", "n", "j"]);
+        assert_eq!(
+            first(&reply),
+            "steps lnj: 3 steps, 3 turns, now at 4,4; done"
+        );
+        // A message stops it, as does a monster arriving within near, but not one farther off.
+        let mut told = play(vec![
+            at(2, 2, 400, "", None),
+            at(3, 2, 401, "You hear a door open.", None),
+        ]);
+        let reply = told.steps("lll", None);
+        assert_eq!(walked(&told), ["l"]);
+        assert_eq!(
+            first(&reply),
+            "steps lll: 1 step, 1 turn, now at 3,2; stopped: a message appeared"
+        );
+        let mut met = play(vec![
+            at(2, 2, 400, "", None),
+            at(3, 2, 401, "", Some((8, 2))),
+            at(4, 2, 402, "", Some((6, 2))),
+        ]);
+        let reply = met.steps("llll", Some(2));
+        assert_eq!(walked(&met), ["l", "l"]);
+        assert!(
+            first(&reply)
+                .contains("2 steps, 2 turns, now at 4,2; stopped: a monster came within 2"),
+            "{}",
+            reply.text
+        );
+        // A step onto a monster drawn there keeps the prefix that attacks nothing.
+        let mut onto = play(vec![at(2, 2, 400, "", Some((3, 2)))]);
+        onto.steps("l", None);
+        assert_eq!(walked(&onto), ["ml"]);
+        // A step the game did not take ends it there, and a way off the map is not begun.
+        let mut walled = play(vec![at(2, 2, 400, "", None)]);
+        let reply = walled.steps("ll", None);
+        assert_eq!((walked(&walled).len(), reply.code), (1, ExitCode::Short));
+        let mut edge = play(vec![at(2, 2, 400, "", None)]);
+        let reply = edge.steps("hhh", None);
+        assert_eq!((walked(&edge).len(), reply.code), (0, ExitCode::Failed));
+        assert!(reply.text.contains("step 3 of hhh leaves the map"));
     }
 
     #[test]
