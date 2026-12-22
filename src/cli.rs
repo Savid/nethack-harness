@@ -40,7 +40,7 @@ const LOG_TAIL: u64 = 2048;
 /// The usage line printed with exit code 64.
 pub const USAGE: &str = "usage: nethack-harness [--dir D] [--json] [--socket PATH] \
                          look | send [--guard TEXT]... [--at TEXT]... KEYS | go [--wet|--lava|--inland] [--near N] TARGET | \
-                         rest [--near N] COUNT | explore [--near N] LEGS | fight DIR COUNT HP | \
+                         steps [--near N] KEYS | rest [--near N] COUNT | explore [--near N] LEGS | fight DIR COUNT HP | \
                          learn ROW... COLOURS... | request JSON | stop | schema | serve";
 
 /// A parsed command line: the options, then the request for the daemon, or `schema`, or `serve` (neither).
@@ -149,6 +149,14 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             }
             go
         }
+        ("steps", _) => {
+            let mut steps = request(Cmd::Steps);
+            match options(name, operands, &mut steps)?.as_slice() {
+                [keys] => steps.keys = Some(keys.clone()),
+                _ => return Err("steps takes [--near N] KEYS".to_owned()),
+            }
+            steps
+        }
         ("rest", _) => {
             let mut rest = request(Cmd::Rest);
             match options(name, operands, &mut rest)?.as_slice() {
@@ -179,7 +187,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     Ok(parsed)
 }
 
-/// The operands of `go`, `rest` or `explore` left once their options, anywhere among them, are set on `request`:
+/// The operands of `go`, `steps`, `rest` or `explore` left once their options, anywhere among them, are set on `request`:
 /// `--near N`, and for `go` one of `--wet`, `--lava` and `--inland`.
 fn options(name: &str, operands: &[String], request: &mut Request) -> Result<Vec<String>, String> {
     let mut left = Vec::new();

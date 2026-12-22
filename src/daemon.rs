@@ -21,7 +21,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::level::Ground;
 use crate::link::Term;
-use crate::play::{KEYS_MAX, LEGS_MAX, Play, REPEAT_KEYS_MAX, REPEAT_MAX, REST_MAX, SWINGS_MAX};
+use crate::play::{
+    KEYS_MAX, LEGS_MAX, Play, REPEAT_KEYS_MAX, REPEAT_MAX, REST_MAX, STEPS_MAX, SWINGS_MAX,
+};
 use crate::types::{COLS, ExitCode, MAP_ROWS, MAP_SQUARES, Pos, Reply, SquareSet, unescape};
 
 /// Longest request line accepted, in bytes: room for a `go` that avoids every square of the map.
@@ -33,7 +35,7 @@ pub const GUARDS_MAX: usize = 16;
 pub const GUARD_MAX: usize = 80;
 /// Highest HP a `fight` may stop at.
 pub const HP_MAX: u32 = 9999;
-/// The direction keys `fight` takes.
+/// The direction keys `fight` and `steps` take.
 pub const DIRECTIONS: &str = "hjklyubn";
 /// Largest `near` radius, in squares: the map's width.
 pub const NEAR_MAX: u8 = 80;
@@ -52,6 +54,7 @@ pub enum Cmd {
     Look,
     Send,
     Go,
+    Steps,
     Rest,
     Explore,
     Fight,
@@ -65,6 +68,7 @@ impl Cmd {
             Cmd::Look => "look",
             Cmd::Send => "send",
             Cmd::Go => "go",
+            Cmd::Steps => "steps",
             Cmd::Rest => "rest",
             Cmd::Explore => "explore",
             Cmd::Fight => "fight",
@@ -79,6 +83,7 @@ impl Cmd {
             Cmd::Look | Cmd::Stop => &[],
             Cmd::Send => &["keys", "repeat", "guard", "at"],
             Cmd::Go => &["target", "ground", "near", "avoid"],
+            Cmd::Steps => &["keys", "near"],
             Cmd::Rest | Cmd::Explore => &["count", "near"],
             Cmd::Fight => &["direction", "count", "hp"],
             Cmd::Learn => &["rows", "colours"],
@@ -108,7 +113,7 @@ fn avoided(squares: &[String]) -> Result<SquareSet, String> {
 }
 
 /// One request line: `keys` and optionally `repeat`, `guard` and `at` for `send`, `target` and optionally `ground` for `go`, `count`
-/// for `rest` and `explore`, optionally `near` for `go`, `rest` and `explore`, `direction`, `count` and `hp` for
+/// for `rest` and `explore`, `keys` for `steps`, optionally `near` for `go`, `steps`, `rest` and `explore`, `direction`, `count` and `hp` for
 /// `fight`, and `rows` and `colours` for `learn`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -165,6 +170,10 @@ pub enum Checked<'a> {
         ground: Ground,
         near: Option<u8>,
         avoid: SquareSet,
+    },
+    Steps {
+        keys: &'a str,
+        near: Option<u8>,
     },
     Rest {
         count: u32,
@@ -275,6 +284,15 @@ pub fn check(request: &Request) -> Result<Checked<'_>, String> {
             _ => Err(format!(
                 "go takes a target of 1 to {TARGET_MAX} bytes: x,y, a map glyph, a feature or frontier"
             )),
+        },
+        Cmd::Steps => match request.keys.as_deref() {
+            Some(keys)
+                if (1..=STEPS_MAX as usize).contains(&keys.len())
+                    && keys.chars().all(|k| DIRECTIONS.contains(k)) =>
+            {
+                Ok(Checked::Steps { keys, near })
+            }
+            _ => Err(format!("steps takes 1 to {STEPS_MAX} of {DIRECTIONS}")),
         },
         Cmd::Rest => match request.count {
             Some(count) if (1..=REST_MAX).contains(&count) => Ok(Checked::Rest { count, near }),
@@ -539,6 +557,7 @@ pub fn handle(play: &mut Play<Term>, request: &Request) -> (Reply, bool) {
                 avoid,
             },
         ) => play.go(target, ground, near, &avoid),
+        (Ok(()), Checked::Steps { keys, near }) => play.steps(keys, near),
         (Ok(()), Checked::Rest { count, near }) => play.rest(count, near),
         (Ok(()), Checked::Explore { legs, near }) => play.explore(legs, near),
         (

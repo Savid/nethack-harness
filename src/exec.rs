@@ -1176,6 +1176,13 @@ pub fn walk(kind: Kind, paths: &Paths, target: Pos, max_steps: u32, wet: bool) -
     walk
 }
 
+/// A travel over the caller's own `route`, each square beside the one before it, which ends on its last.
+pub fn steps(route: Vec<Pos>) -> Action {
+    let mut walk = action(Kind::Travel, &[], route.len() as u32, route.last().copied());
+    walk.route = route;
+    walk
+}
+
 /// A farlook of `target` from the hero's square in `view`.
 pub fn farlook(view: &View, target: Pos) -> Action {
     let mut farlook = action(Kind::Farlook, &[], 1, Some(target));
