@@ -46,7 +46,7 @@ pub const FRESH_NEAR: u8 = 2;
 /// one monster of that look left within `FOLLOW` squares, exactly one arrived on a square the last screen did not
 /// show it on, and it stands more than `FRESH_NEAR` from the hero. A carried name is looked at again once its
 /// monster is within `FRESH_NEAR`. A monster the terminal's server lists under an id keeps its name wherever it
-/// goes (see `follow`). Only monsters in view or on the server's list are kept, so the cache never outgrows them.
+/// goes, but beside the hero (see `follow`). Only monsters in view or on the server's list are kept, so the cache never outgrows them.
 #[derive(Default)]
 pub struct Names {
     entries: Vec<(Key, String, u32)>,
@@ -198,14 +198,25 @@ impl Names {
     }
 
     /// Names each unnamed monster in `entities` that `listed`, the server's list for this screen, shows to be one
-    /// already looked at: the same id, all else the server says of it unchanged, and drawn the same. Only its
-    /// square may differ, which a farlook does not describe. A name with more than the monster's own (`, asleep`,
-    /// `, meditating`, `, holding you`) tells how it stood, so it follows no monster that moved.
-    pub fn follow(&mut self, level: u16, entities: &[Entity], listed: &[Tracked], turn: u32) {
+    /// already looked at: the same id, all else the server says of it unchanged, and drawn the same. Not one beside
+    /// `hero`, of whom a farlook says more than the list holds: whether it holds the hero, and which god a high
+    /// priest serves. Nor by a name that told how it stood (`, asleep`, `, meditating`), which may have ended
+    /// unseen, on the same square too.
+    pub fn follow(
+        &mut self,
+        level: u16,
+        hero: Pos,
+        entities: &[Entity],
+        listed: &[Tracked],
+        turn: u32,
+    ) {
         self.looked
             .retain(|looked| listed.iter().any(|m| m.id == looked.monster.id));
         for entity in entities {
-            if !nameable(entity) || self.get(level, entity).is_some() {
+            if !nameable(entity)
+                || entity.pos.chebyshev(hero) <= 1
+                || self.get(level, entity).is_some()
+            {
                 continue;
             }
             let Some(monster) = listed_at(listed, entity.pos) else {
@@ -215,7 +226,7 @@ impl Names {
                 let same = looked.monster.id == monster.id
                     && looked.monster.state == monster.state
                     && looked.drawn == (entity.glyph, entity.shade, entity.pet)
-                    && (looked.monster.pos == monster.pos || !looked.name.contains(", "));
+                    && !looked.name.contains(", ");
                 same.then(|| looked.name.clone())
             });
             if let Some(name) = name {
