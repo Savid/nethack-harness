@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::level::Ground;
-use crate::link::Term;
+use crate::link::{Term, Wire};
 use crate::play::{
     KEYS_MAX, LEGS_MAX, Play, REPEAT_KEYS_MAX, REPEAT_MAX, REST_MAX, STEPS_MAX, SWINGS_MAX,
 };
@@ -524,7 +524,7 @@ pub fn bind(socket: &Path) -> std::io::Result<(UnixListener, File)> {
 
 /// Answers one request; true when the daemon is to exit once the reply reaches the client: after a `stop`, or
 /// when the terminal has closed.
-pub fn handle(play: &mut Play<Term>, request: &Request) -> (Reply, bool) {
+pub fn handle<W: Wire>(play: &mut Play<Term<W>>, request: &Request) -> (Reply, bool) {
     let command = match check(request) {
         Ok(Checked::Stop) => return (Reply::message(ExitCode::Done, "stopped"), true),
         Ok(command) => command,

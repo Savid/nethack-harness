@@ -50,7 +50,8 @@ are deployed.
 - `exec.rs`: bounded execution of keys, walks, searches, attacks, farlook, look-here and the inventory read.
 - `view.rs`, `play.rs`: the text view and facts, and the `look`, `send`, `go`, `rest`, `explore`, `fight` and
   `learn` commands.
-- `link.rs`: the HTTP/1.1 link to the terminal server.
+- `link.rs`: the HTTP/1.1 link to the terminal server, and the `Wire` it is one of, so a program that links the crate
+  plays a game of its own and copies the session with it.
 - `daemon.rs`, `cli.rs`, `schema.rs`: the socket API, the command line and each command's request as JSON
   Schema.
 

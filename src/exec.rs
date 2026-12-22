@@ -241,7 +241,7 @@ struct Io<'a> {
 }
 
 /// Runs actions, keeping scratch buffers across calls.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Executor {
     /// The last batch sent started a run (travel `_`, `G` or a shift-run).
     after_run: bool,

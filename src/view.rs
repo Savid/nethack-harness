@@ -47,7 +47,7 @@ pub const FRESH_NEAR: u8 = 2;
 /// show it on, and it stands more than `FRESH_NEAR` from the hero. A carried name is looked at again once its
 /// monster is within `FRESH_NEAR`. A monster the terminal's server lists under an id keeps its name wherever it
 /// goes, but beside the hero (see `follow`). Only monsters in view or on the server's list are kept, so the cache never outgrows them.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Names {
     entries: Vec<(Key, String, u32)>,
     /// The entries a move carried, not looked at since.
@@ -67,6 +67,7 @@ pub struct Names {
 
 /// A farlook's answer for a monster the server lists: what the server said of it then, how the screen drew it, and
 /// the name.
+#[derive(Clone)]
 struct Looked {
     monster: Tracked,
     drawn: (char, Shade, bool),
@@ -351,6 +352,7 @@ pub struct Scene<'a> {
 
 /// One `seen:` or `items:` entry while it is sorted: unreachable last, then by route length and square. `at` is its
 /// square and route, such as `32,7 (adjacent j)` or `40,4 (8)`, with `(told)` after it for a told landmark.
+#[derive(Clone)]
 struct Listed {
     place: Place,
     at: String,
@@ -366,7 +368,7 @@ impl Listed {
 /// Routes from the hero over `ground` and `squares`: the entities in view, the squares monsters and unseen things
 /// other than the pet hold, the routes around them, and two more searched only when asked for: the routes over
 /// terrain alone, and the routes around them that enter no square the caller told of.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Routes {
     pub entities: Vec<Entity>,
     pub occupied: SquareSet,
@@ -475,7 +477,7 @@ impl Routes {
 }
 
 /// Renders views, reusing its route and entity buffers.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Renderer {
     /// The routes the last map view was rendered with.
     pub routes: Routes,
