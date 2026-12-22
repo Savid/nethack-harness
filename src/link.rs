@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 
 use crate::screen::{PromptContext, View};
-use crate::types::{ExitCode, Tracked};
+use crate::types::{ExitCode, Pos, Tracked};
 use crate::vt::Vt;
 
 /// Longest the server is asked to wait for the game to settle, in milliseconds.
@@ -103,6 +103,24 @@ pub struct Link {
     output: Vec<u8>,
     /// When the server last answered; once it has, a vanished socket means a closed terminal.
     used: Option<Instant>,
+    /// Whether the server answered that it lists no monsters.
+    no_monsters: bool,
+}
+
+/// The body of `GET /monsters`: every monster the server lists on the hero's level, as JSON objects with an `id`
+/// and the game's own square, `x` and `y`.
+#[derive(Deserialize)]
+struct Listed {
+    mons: Vec<serde_json::Map<String, serde_json::Value>>,
+}
+
+/// A listed monster by its square on the screen, one column left of the game's and one row below it; `None` for
+/// one without an id or off the map.
+fn tracked(mut state: serde_json::Map<String, serde_json::Value>) -> Option<Tracked> {
+    let mut number = |name: &str| state.remove(name)?.as_i64();
+    let (id, x, y) = (number("id")?, number("x")?, number("y")?);
+    let pos = Pos::new(u8::try_from(y + 1).ok()?, u8::try_from(x - 1).ok()?);
+    pos.on_map().then_some(Tracked { id, pos, state })
 }
 
 /// The 200 reply body, every field required. `output` is padded base64, empty when there is no output.
@@ -149,6 +167,7 @@ impl Link {
             body: 0..0,
             output: Vec::with_capacity(16 * 1024),
             used: None,
+            no_monsters: false,
         }
     }
 
@@ -238,13 +257,35 @@ impl Link {
             self.json.len()
         );
         self.request.extend_from_slice(&self.json);
-        let has_input = !input.is_empty();
+        self.send(!input.is_empty(), u64::from(wait) + READ_MARGIN_MS)
+    }
+
+    /// The monsters the server lists on the hero's level (`GET /monsters`), or `None` when it lists none: a server
+    /// without them answers 404 and is not asked again.
+    pub fn monsters(&mut self) -> Option<Vec<Tracked>> {
+        if self.no_monsters {
+            return None;
+        }
+        self.request.clear();
+        self.request
+            .extend_from_slice(b"GET /monsters HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        let status = self.send(false, READ_MARGIN_MS).ok()?;
+        self.no_monsters = status == 404;
+        if status != 200 {
+            return None;
+        }
+        let listed: Listed = serde_json::from_slice(&self.response[self.body.clone()]).ok()?;
+        Some(listed.mons.into_iter().filter_map(tracked).collect())
+    }
+
+    /// Sends the request built in `request` and returns the response status, as `post` says; the response may take
+    /// `limit` ms.
+    fn send(&mut self, has_input: bool, limit: u64) -> Result<u16, LinkError> {
         if self.used.is_some_and(|at| at.elapsed() >= IDLE)
             || (has_input && self.stream.as_ref().is_some_and(|stream| !open(stream)))
         {
             self.stream = None;
         }
-        let limit = u64::from(wait) + READ_MARGIN_MS;
         // A failed connection is not put back, so a retry connects afresh and is never retried itself.
         loop {
             let reused = self.stream.is_some();
@@ -668,6 +709,10 @@ impl Terminal for Term {
 
     fn prompts(&self) -> &PromptContext {
         &self.prompts
+    }
+
+    fn monsters(&mut self) -> Option<Vec<Tracked>> {
+        self.link.monsters()
     }
 }
 

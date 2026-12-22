@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use nethack_harness::link::{Exchange, Link, LinkError, Term, Terminal, WAIT_MS, base64_decode};
+use nethack_harness::types::Pos;
 use support::scratch;
 use support::server::{FakeTerminalServer, Step};
 
@@ -99,6 +100,62 @@ fn frame(message: &[u8], cursor: &[u8]) -> Vec<u8> {
         cursor,
     ]
     .concat()
+}
+
+/// A server that answers its requests with `replies` in turn, one connection, and returns the request lines.
+fn scripted(path: &Path, replies: Vec<String>) -> std::thread::JoinHandle<Vec<String>> {
+    let listener = UnixListener::bind(path).unwrap();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut asked = Vec::new();
+        for reply in replies {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            asked.push(line.trim_end().to_owned());
+            while line.trim_end() != "" {
+                line.clear();
+                reader.read_line(&mut line).unwrap();
+            }
+            stream.write_all(reply.as_bytes()).unwrap();
+        }
+        asked
+    })
+}
+
+#[test]
+fn the_servers_monsters_are_read_at_their_squares_on_the_screen() {
+    let path = scratch("link-monsters").join("t.sock");
+    let body = r#"{"turn":7,"dn":0,"dl":4,"mons":[{"id":62,"sym":"d","x":40,"y":6,"tame":10},{"id":9,"x":0,"y":0},{"x":3,"y":3}]}"#;
+    let server = scripted(
+        &path,
+        vec![format!(
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )],
+    );
+    let listed = Link::new(&path).monsters().unwrap();
+    // The game's column 40, row 6 is the screen's column 39, row 7; one off the map or with no id is left out.
+    assert_eq!(listed.len(), 1);
+    assert_eq!((listed[0].id, listed[0].pos), (62, Pos::new(7, 39)));
+    assert_eq!(
+        serde_json::Value::from(listed[0].state.clone()),
+        serde_json::json!({"sym": "d", "tame": 10})
+    );
+    assert_eq!(server.join().unwrap(), ["GET /monsters HTTP/1.1"]);
+}
+
+#[test]
+fn a_server_that_lists_no_monsters_is_asked_once() {
+    let path = scratch("link-no-monsters").join("t.sock");
+    let server = scripted(
+        &path,
+        vec!["HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_owned()],
+    );
+    let mut link = Link::new(&path);
+    assert_eq!(link.monsters(), None);
+    assert_eq!(link.monsters(), None);
+    assert_eq!(server.join().unwrap().len(), 1);
 }
 
 #[test]

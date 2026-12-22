@@ -465,6 +465,19 @@ POST /terminal
 - `410` with a body containing `waiting` (such as `waiting to start`) means the game takes no input yet: exit code 5.
 - Any other `410` means the terminal is closed: exit code 4.
 
+A server may also list the monsters on the hero's level, as of the last reply that said `waiting`:
+
+```
+GET /monsters
+
+200 {"mons": [{"id": 62, "x": 40, "y": 6, …}]}
+```
+
+- `id` stays a monster's own for as long as it lives, and `x` and `y` are the game's square, one column right of the
+  screen's and one row above it. Every other member is kept as given: a name read by farlook follows its monster
+  until one of them changes.
+- A server that lists none answers `404` and is not asked again.
+
 The daemon sends each key batch with `wait: 3000` and treats `waiting: true` as settled. While `waiting` stays
 false it reads again with `wait`, at most 4 times (about 12 s more); a game still busy after that stops the command
 short (exit code 2) and the keys after the batch are not sent. Screen shape (the cursor on `@` with the status
