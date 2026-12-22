@@ -14,7 +14,7 @@ use crate::observe::{Entity, EntityKind, Memory};
 use crate::screen::{Phase, View, strip_more};
 use crate::types::{
     Answered, COLS, Facts, Frontier, MAP_BOTTOM, MAP_TOP, Monster, NoTime, NoTimeWhy, Place, Pos,
-    ROWS, Report, SquareSet,
+    ROWS, Report, SquareSet, Tracked,
 };
 
 /// Most monsters named by farlook in one look.
@@ -45,7 +45,8 @@ pub const FRESH_NEAR: u8 = 2;
 /// square looking the same, and follows a move only where the move is the one its look could have made: exactly
 /// one monster of that look left within `FOLLOW` squares, exactly one arrived on a square the last screen did not
 /// show it on, and it stands more than `FRESH_NEAR` from the hero. A carried name is looked at again once its
-/// monster is within `FRESH_NEAR`. Only monsters in view are kept, so the cache never outgrows the screen.
+/// monster is within `FRESH_NEAR`. A monster the terminal's server lists under an id keeps its name wherever it
+/// goes (see `follow`). Only monsters in view or on the server's list are kept, so the cache never outgrows them.
 #[derive(Default)]
 pub struct Names {
     entries: Vec<(Key, String, u32)>,
@@ -60,11 +61,30 @@ pub struct Names {
     /// the next reply.
     stale: Vec<String>,
     gone: Vec<(Key, String, u32)>,
+    /// What the last farlook at each monster the server lists said, while it lists it (see `follow`).
+    looked: Vec<Looked>,
+}
+
+/// A farlook's answer for a monster the server lists: what the server said of it then, how the screen drew it, and
+/// the name.
+struct Looked {
+    monster: Tracked,
+    drawn: (char, Shade, bool),
+    name: String,
 }
 
 /// Whether farlook names `entity`: a monster other than a long worm's tail.
 fn nameable(entity: &Entity) -> bool {
     entity.kind == EntityKind::Monster && entity.glyph != '~'
+}
+
+/// The one monster `listed` shows at `pos`.
+fn listed_at(listed: &[Tracked], pos: Pos) -> Option<&Tracked> {
+    let mut at = listed.iter().filter(|m| m.pos == pos);
+    match (at.next(), at.next()) {
+        (Some(monster), None) => Some(monster),
+        _ => None,
+    }
 }
 
 impl Names {
@@ -175,6 +195,46 @@ impl Names {
         self.carried.retain(|k| *k != key);
         self.entries.retain(|(k, ..)| *k != key);
         self.entries.push((key, name.to_owned(), turn));
+    }
+
+    /// Names each unnamed monster in `entities` that `listed`, the server's list for this screen, shows to be one
+    /// already looked at: the same id, all else the server says of it unchanged, and drawn the same. Only its
+    /// square may differ, which a farlook does not describe. A name with more than the monster's own (`, asleep`,
+    /// `, meditating`, `, holding you`) tells how it stood, so it follows no monster that moved.
+    pub fn follow(&mut self, level: u16, entities: &[Entity], listed: &[Tracked], turn: u32) {
+        self.looked
+            .retain(|looked| listed.iter().any(|m| m.id == looked.monster.id));
+        for entity in entities {
+            if !nameable(entity) || self.get(level, entity).is_some() {
+                continue;
+            }
+            let Some(monster) = listed_at(listed, entity.pos) else {
+                continue;
+            };
+            let name = self.looked.iter().find_map(|looked| {
+                let same = looked.monster.id == monster.id
+                    && looked.monster.state == monster.state
+                    && looked.drawn == (entity.glyph, entity.shade, entity.pet)
+                    && (looked.monster.pos == monster.pos || !looked.name.contains(", "));
+                same.then(|| looked.name.clone())
+            });
+            if let Some(name) = name {
+                self.insert(level, entity, &name, turn);
+            }
+        }
+    }
+
+    /// Keeps a farlook's answer, `name`, for the monster `listed` shows at `entity`, for `follow`.
+    pub fn looked_at(&mut self, entity: &Entity, listed: &[Tracked], name: &str) {
+        let Some(monster) = listed_at(listed, entity.pos) else {
+            return;
+        };
+        self.looked.retain(|looked| looked.monster.id != monster.id);
+        self.looked.push(Looked {
+            monster: monster.clone(),
+            drawn: (entity.glyph, entity.shade, entity.pet),
+            name: name.to_owned(),
+        });
     }
 
     /// Carried names a fresh look contradicted since the last reply.

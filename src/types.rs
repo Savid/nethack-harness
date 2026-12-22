@@ -69,6 +69,15 @@ impl Pos {
     }
 }
 
+/// A monster as the terminal's server lists it: an id it keeps for as long as it lives, its square on the screen,
+/// and everything else the server says of it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tracked {
+    pub id: i64,
+    pub pos: Pos,
+    pub state: serde_json::Map<String, serde_json::Value>,
+}
+
 impl std::fmt::Display for Pos {
     /// Prints `x,y`, the order the view uses.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

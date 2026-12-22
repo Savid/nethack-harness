@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 
 use crate::screen::{PromptContext, View};
-use crate::types::ExitCode;
+use crate::types::{ExitCode, Tracked};
 use crate::vt::Vt;
 
 /// Longest the server is asked to wait for the game to settle, in milliseconds.
@@ -558,6 +558,10 @@ pub trait Terminal {
     /// Whether the game wrote to the message rows of the current view since the last `send`.
     fn message_written(&self) -> bool;
     fn prompts(&self) -> &PromptContext;
+    /// The monsters the server lists on the hero's level as of the current view, or `None` when it lists none.
+    fn monsters(&mut self) -> Option<Vec<Tracked>> {
+        None
+    }
 }
 
 /// The real terminal: a `Link`, the emulator it feeds and the parsed view of its screen.

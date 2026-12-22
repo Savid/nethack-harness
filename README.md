@@ -367,7 +367,10 @@ The parts, in order:
   to a new square only when that move is the one its look could have made: exactly one monster of that glyph,
   colour and pet highlight left within 2 squares, exactly one arrived on a square the last screen did not show it
   on, and it stands more than 2 squares from the hero; any other move is looked at again, and so is a carried name
-  once its monster is within 2 squares. `(looked T:n)` marks a name from an earlier turn. A square the screen shows blank where this level remembers terrain or an
+  once its monster is within 2 squares. Where the terminal's server lists the level's monsters, each with an id, a name also
+  follows the monster it was read from to any square, as good as looked at now: while the server says nothing else
+  new of it, the screen draws it the same, the name tells no state of it (`, asleep`) and the hero is not
+  hallucinating. `(looked T:n)` marks a name from an earlier turn. A square the screen shows blank where this level remembers terrain or an
   object the screen showed is a monster drawn blank, such as a ghost: it is listed as its farlook name and
   `(shown blank)` in place of its glyph (`monsters: Jay's ghost (shown blank) 50,18 adjacent l`), is named by
   farlook, blocks routes and stops walks and rests as any monster does. None is listed while the hero is blind,
