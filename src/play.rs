@@ -1568,12 +1568,16 @@ mod tests {
         // there, and one whose name told how it stood.
         let asleep = serde_json::json!({"name": "jackal", "tame": 0, "sleep": 1});
         for (name, then) in [
-            ("jackal", tracked(8, 6, 34, calm())),
-            ("jackal", tracked(7, 6, 34, asleep)),
-            ("jackal", tracked(7, 6, 35, calm())),
-            ("jackal, meditating", tracked(7, 6, 34, calm())),
+            (
+                "jackal",
+                vec![tracked(8, 6, 34, calm()), tracked(7, 9, 50, calm())],
+            ),
+            ("jackal", vec![tracked(7, 6, 34, asleep)]),
+            ("jackal", vec![tracked(7, 6, 35, calm())]),
+            ("jackal, meditating", vec![tracked(7, 6, 34, calm())]),
         ] {
-            let (looks, text) = game(name, was(), vec![pet(), then.clone()], near());
+            let listed = [vec![pet()], then.clone()].concat();
+            let (looks, text) = game(name, was(), listed, near());
             assert_eq!(looks, 1, "{name} then {then:?}: {text}");
             assert!(text.contains("d coyote 34,6 2 away"), "{text}");
         }
@@ -1597,7 +1601,15 @@ mod tests {
         names.looked_at(&jackal, &[was()], "jackal, meditating");
         names.follow(1, hero, &[jackal], &[was()], 2);
         assert_eq!(names.get(1, &jackal), None);
+        // Its newest look is the one that follows, and only while it is drawn as it was then.
+        names.looked_at(&jackal, &[was()], "coyote");
         names.looked_at(&jackal, &[was()], "jackal");
+        let recoloured = Entity {
+            shade: Shade::GRAY,
+            ..jackal
+        };
+        names.follow(1, hero, &[recoloured], &[was()], 2);
+        assert_eq!(names.get(1, &recoloured), None);
         names.follow(1, hero, &[jackal], &[was()], 2);
         assert_eq!(names.get(1, &jackal), Some(("jackal", 2)));
         // Hallucinating, the game invents each name anew.
