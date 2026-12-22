@@ -369,7 +369,10 @@ The parts, in order:
   to a new square only when that move is the one its look could have made: exactly one monster of that glyph,
   colour and pet highlight left within 2 squares, exactly one arrived on a square the last screen did not show it
   on, and it stands more than 2 squares from the hero; any other move is looked at again, and so is a carried name
-  once its monster is within 2 squares. `(looked T:n)` marks a name from an earlier turn. A square the screen shows blank where this level remembers terrain or an
+  once its monster is within 2 squares. Where the terminal's server lists the level's monsters, each with an id, a name also
+  follows the monster it was read from to any square not beside the hero, as good as looked at now: while the server
+  says nothing else new of it, the screen draws it the same, the name tells no state of it (`, asleep`) and the hero
+  is not hallucinating. `(looked T:n)` marks a name from an earlier turn. A square the screen shows blank where this level remembers terrain or an
   object the screen showed is a monster drawn blank, such as a ghost: it is listed as its farlook name and
   `(shown blank)` in place of its glyph (`monsters: Jay's ghost (shown blank) 50,18 adjacent l`), is named by
   farlook, blocks routes and stops walks and rests as any monster does. None is listed while the hero is blind,
@@ -461,6 +464,19 @@ POST /terminal
 - `503` means busy; the daemon retries with pauses growing from 10 ms to 1 s, for at most 5 s.
 - `410` with a body containing `waiting` (such as `waiting to start`) means the game takes no input yet: exit code 5.
 - Any other `410` means the terminal is closed: exit code 4.
+
+A server may also list the monsters on the hero's level, as of the last reply that said `waiting`:
+
+```
+GET /monsters
+
+200 {"mons": [{"id": 62, "x": 40, "y": 6, …}]}
+```
+
+- `id` stays a monster's own for as long as it lives, and `x` and `y` are the game's square, one column right of the
+  screen's and one row above it. Every other member is kept as given: a name read by farlook follows its monster
+  until one of them changes.
+- A server that lists none answers `404` and is not asked again.
 
 The daemon sends each key batch with `wait: 3000` and treats `waiting: true` as settled. While `waiting` stays
 false it reads again with `wait`, at most 4 times (about 12 s more); a game still busy after that stops the command

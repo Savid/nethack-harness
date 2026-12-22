@@ -2,7 +2,7 @@
 //! view, and `learn`, which takes in squares the caller tells of.
 
 use crate::exec::{self, Changed, Executor, Kind, Outcome, Stop};
-use crate::glyphs::{is_engraving_text, numbered};
+use crate::glyphs::{HALLU, is_engraving_text, numbered};
 use crate::level::{Ground, Paths, Squares};
 use crate::link::{LinkError, Term, Terminal};
 use crate::observe::{Entity, EntityKind, Memory};
@@ -990,7 +990,9 @@ impl<T: Terminal> Play<T> {
     }
 
     /// Names each monster in view by farlook. A name is kept while the monster stays on its square looking the
-    /// same; one that moved or arrived is looked at again, nearest first, at most `FARLOOKS` per look.
+    /// same, and follows it where the server's list shows it is the one looked at before, only its square
+    /// changed; any other that moved or arrived is looked at again, nearest first, at most `FARLOOKS` per look.
+    /// Hallucinating, every name is the game's own invention, so none follows.
     fn name_monsters(&mut self) {
         self.keep_visible_names();
         let view = self.term.view();
@@ -999,8 +1001,22 @@ impl<T: Terminal> Play<T> {
             return;
         };
         let turn = view.status.turn;
+        let hallucinating = view.cond.contains(HALLU);
         let entities = &self.renderer.routes.entities;
         self.names.unnamed(level, hero, entities, &mut self.unnamed);
+        if self.unnamed.is_empty() {
+            return;
+        }
+        let listed = if hallucinating {
+            Vec::new()
+        } else {
+            self.term.monsters().unwrap_or_default()
+        };
+        if let Some(turn) = turn {
+            let entities = &self.renderer.routes.entities;
+            self.names.follow(level, hero, entities, &listed, turn);
+            self.names.unnamed(level, hero, entities, &mut self.unnamed);
+        }
         let unnamed = std::mem::take(&mut self.unnamed);
         for entity in &unnamed {
             if !self.plain() {
@@ -1012,6 +1028,7 @@ impl<T: Terminal> Play<T> {
             }
             if let (Some(name), Some(turn)) = (name, turn) {
                 self.names.insert(level, entity, &name, turn);
+                self.names.looked_at(entity, &listed, &name);
             }
         }
         self.unnamed = unnamed;
@@ -1144,9 +1161,10 @@ fn refused_search(kind: Kind, outcome: &Outcome) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::glyphs::Shade;
     use crate::screen::View;
     use crate::testkit::{STATUS1, STATUS2, ScriptedTerm, map, screen, view};
-    use crate::types::{COLS, Cell, Colour, Grid, MAP_ROWS, NoTime, NoTimeWhy, ROWS};
+    use crate::types::{COLS, Cell, Colour, Grid, MAP_ROWS, NoTime, NoTimeWhy, ROWS, Tracked};
     use serde::Deserialize;
 
     /// A recorded screen, editable before it is parsed.
@@ -1490,6 +1508,121 @@ mod tests {
 
     fn farlooks(play: &Play<ScriptedTerm>) -> usize {
         sent(play).iter().filter(|keys| *keys == ";").count()
+    }
+
+    /// The server's word on a monster at row `y`, column `x`.
+    fn tracked(id: i64, y: u8, x: u8, state: serde_json::Value) -> Tracked {
+        let serde_json::Value::Object(state) = state else {
+            panic!("a monster's state is an object")
+        };
+        Tracked {
+            id,
+            pos: Pos::new(y, x),
+            state,
+        }
+    }
+
+    #[test]
+    fn a_name_follows_the_monster_the_server_lists_under_its_id() {
+        let calm = || serde_json::json!({"name": "jackal", "tame": 0, "sleep": 0});
+        let pet = || {
+            tracked(
+                1,
+                5,
+                32,
+                serde_json::json!({"name": "little dog", "tame": 1}),
+            )
+        };
+        // Named on turn 1: the pet at 32,5 and the monster at 36,6, the hero at 32,6. On turn 2 it stands at 34,6,
+        // 2 squares from the hero, where a move is otherwise looked at again.
+        let game = |name: &str, first: Tracked, then: Vec<Tracked>, second: Data| {
+            let mut views = vec![start().view()];
+            views.extend(farlook("tame little dog"));
+            views.extend(farlook(name));
+            views.push(stairs());
+            let mut game = play(views);
+            game.term.monsters = Some(vec![pet(), first]);
+            game.look();
+            let mut views = vec![second.view()];
+            views.extend(farlook_on(&second, "coyote"));
+            views.push(second.view());
+            game.term.views = views;
+            game.term.monsters = Some(then);
+            game.memory.hold_inventory(Some(2));
+            let looked = farlooks(&game);
+            let text = game.look().text;
+            (farlooks(&game) - looked, text)
+        };
+        let near = || start().moved((6, 36), (6, 34), 2);
+        let was = || tracked(7, 6, 36, calm());
+        // The same monster, only its square changed: its name follows with no farlook, as good as looked at now.
+        let (looks, text) = game(
+            "jackal",
+            was(),
+            vec![pet(), tracked(7, 6, 34, calm())],
+            near(),
+        );
+        assert_eq!(looks, 0, "{text}");
+        assert!(text.contains("d jackal 34,6 2 away"), "{text}");
+        // Looked at again: another monster of the same look, the same one changed, one the server does not list
+        // there, and one whose name told how it stood.
+        let asleep = serde_json::json!({"name": "jackal", "tame": 0, "sleep": 1});
+        for (name, then) in [
+            (
+                "jackal",
+                vec![tracked(8, 6, 34, calm()), tracked(7, 9, 50, calm())],
+            ),
+            ("jackal", vec![tracked(7, 6, 34, asleep)]),
+            ("jackal", vec![tracked(7, 6, 35, calm())]),
+            ("jackal, meditating", vec![tracked(7, 6, 34, calm())]),
+        ] {
+            let listed = [vec![pet()], then.clone()].concat();
+            let (looks, text) = game(name, was(), listed, near());
+            assert_eq!(looks, 1, "{name} then {then:?}: {text}");
+            assert!(text.contains("d coyote 34,6 2 away"), "{text}");
+        }
+        // And one beside the hero, whom it may hold by now, and one whose name told how it stood, seen again where
+        // it stood.
+        let beside = start().moved((6, 36), (6, 33), 2);
+        let then = vec![pet(), tracked(7, 6, 33, calm())];
+        let (looks, text) = game("jackal", was(), then, beside);
+        assert_eq!(looks, 1, "{text}");
+        assert!(text.contains("d coyote 33,6 adjacent l"), "{text}");
+        let mut names = Names::default();
+        let jackal = Entity {
+            pos: Pos::new(6, 36),
+            glyph: 'd',
+            shade: Shade::BRIGHT_BLUE,
+            kind: EntityKind::Monster,
+            pet: false,
+            statue: false,
+        };
+        let hero = Pos::new(6, 32);
+        names.looked_at(&jackal, &[was()], "jackal, meditating");
+        names.follow(1, hero, &[jackal], &[was()], 2);
+        assert_eq!(names.get(1, &jackal), None);
+        // Its newest look is the one that follows, and only while it is drawn as it was then.
+        names.looked_at(&jackal, &[was()], "coyote");
+        names.looked_at(&jackal, &[was()], "jackal");
+        let recoloured = Entity {
+            shade: Shade::GRAY,
+            ..jackal
+        };
+        names.follow(1, hero, &[recoloured], &[was()], 2);
+        assert_eq!(names.get(1, &recoloured), None);
+        names.follow(1, hero, &[jackal], &[was()], 2);
+        assert_eq!(names.get(1, &jackal), Some(("jackal", 2)));
+        // Hallucinating, the game invents each name anew.
+        let mut dream = near();
+        dream.rows[23] = dream.rows[23].trim_end().to_owned() + " Hallu";
+        dream.rows[23] = format!("{:<80}", dream.rows[23]);
+        let (looks, text) = game(
+            "jackal",
+            was(),
+            vec![pet(), tracked(7, 6, 34, calm())],
+            dream,
+        );
+        assert_eq!(looks, 1, "{text}");
     }
 
     #[test]
