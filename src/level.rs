@@ -124,6 +124,7 @@ impl Near {
 type Cost = (u16, u16, u16, u16);
 
 /// Shortest routes from one start square, reused across searches.
+#[derive(Clone)]
 pub struct Paths {
     previous: Box<[Option<Pos>; MAP_SQUARES]>,
     cost: Box<[Cost; MAP_SQUARES]>,
@@ -185,6 +186,7 @@ impl Paths {
 }
 
 /// Everything remembered about one level.
+#[derive(Clone)]
 pub struct Level {
     /// Stable id, numbered from 1 in the order levels were first seen.
     pub id: u16,

@@ -123,6 +123,12 @@ fn tracked(mut state: serde_json::Map<String, serde_json::Value>) -> Option<Trac
     pos.on_map().then_some(Tracked { id, pos, state })
 }
 
+/// The monsters a `GET /monsters` body lists.
+pub fn listed(body: &[u8]) -> Option<Vec<Tracked>> {
+    let listed: Listed = serde_json::from_slice(body).ok()?;
+    Some(listed.mons.into_iter().filter_map(tracked).collect())
+}
+
 /// The 200 reply body, every field required. `output` is padded base64, empty when there is no output.
 #[derive(Deserialize)]
 struct Answer {
@@ -274,8 +280,7 @@ impl Link {
         if status != 200 {
             return None;
         }
-        let listed: Listed = serde_json::from_slice(&self.response[self.body.clone()]).ok()?;
-        Some(listed.mons.into_iter().filter_map(tracked).collect())
+        listed(&self.response[self.body.clone()])
     }
 
     /// Sends the request built in `request` and returns the response status, as `post` says; the response may take
@@ -605,9 +610,31 @@ pub trait Terminal {
     }
 }
 
-/// The real terminal: a `Link`, the emulator it feeds and the parsed view of its screen.
-pub struct Term {
-    link: Link,
+/// What carries keys to a game and its output back: the terminal socket's `Link`, or a game in this process.
+pub trait Wire {
+    /// Sends `input`, or nothing for a pure read, and waits up to `wait_ms` for the game to wait for a key.
+    fn exchange(&mut self, input: &[u8], wait_ms: u32) -> Result<Exchange, LinkError>;
+    /// The output bytes of the last exchange.
+    fn output(&self) -> &[u8];
+    /// The monsters listed on the hero's level, or `None` when none are.
+    fn monsters(&mut self) -> Option<Vec<Tracked>>;
+}
+
+impl Wire for Link {
+    fn exchange(&mut self, input: &[u8], wait_ms: u32) -> Result<Exchange, LinkError> {
+        Link::exchange(self, input, wait_ms)
+    }
+    fn output(&self) -> &[u8] {
+        Link::output(self)
+    }
+    fn monsters(&mut self) -> Option<Vec<Tracked>> {
+        Link::monsters(self)
+    }
+}
+
+/// The real terminal: a wire to the game, the emulator it feeds and the parsed view of its screen.
+pub struct Term<W: Wire = Link> {
+    link: W,
     vt: Vt,
     prompts: PromptContext,
     view: View,
@@ -617,15 +644,37 @@ pub struct Term {
 impl Term {
     /// A terminal over the socket at `path`; nothing is read until `sync`.
     pub fn new(path: &Path) -> Term {
+        Term::over(Link::new(path))
+    }
+}
+
+impl<W: Wire> Term<W> {
+    /// A terminal over `link`; nothing is read until `sync`.
+    pub fn over(link: W) -> Term<W> {
         let vt = Vt::new();
         let view = View::parse(vt.grid(), vt.cursor());
         Term {
-            link: Link::new(path),
+            link,
             vt,
             prompts: PromptContext::default(),
             view,
             deadline: None,
         }
+    }
+
+    /// This terminal as it stands, over the wire of a copy of its game.
+    pub fn fork(&self, link: W) -> Term<W> {
+        Term {
+            link,
+            vt: self.vt.clone(),
+            prompts: self.prompts.clone(),
+            view: self.view.clone(),
+            deadline: None,
+        }
+    }
+
+    pub fn wire(&mut self) -> &mut W {
+        &mut self.link
     }
 
     /// Sets the time by which the current command must stop sending: past it, `send` refuses with
@@ -675,7 +724,7 @@ impl Term {
     }
 }
 
-impl Terminal for Term {
+impl<W: Wire> Terminal for Term<W> {
     fn poll(&mut self) -> Result<(), LinkError> {
         self.step(None, 0)?;
         Ok(())

@@ -88,7 +88,7 @@ struct StairLink {
 }
 
 /// Memory across screens: levels, messages, notes, pets, inventory and the end of the game.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Memory {
     levels: Vec<Level>,
     last_id: u16,

@@ -34,6 +34,7 @@ const FOREIGN: u8 = 0x80;
 
 /// The numeric parameters of one control sequence. An empty or non-numeric parameter reads as 0, as does any
 /// past the last.
+#[derive(Clone)]
 struct Params {
     nums: [u32; ESCAPE_MAX],
     len: usize,

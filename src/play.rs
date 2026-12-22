@@ -4,7 +4,7 @@
 use crate::exec::{self, Changed, Executor, Kind, Outcome, Stop};
 use crate::glyphs::{HALLU, is_engraving_text, numbered};
 use crate::level::{Ground, Paths, Squares};
-use crate::link::{LinkError, Term, Terminal};
+use crate::link::{LinkError, Term, Terminal, Wire};
 use crate::observe::{Entity, EntityKind, Memory};
 use crate::screen::{Phase, strip_more};
 use crate::types::{Answered, COLS, ExitCode, MAP_BOTTOM, MAP_TOP, Pos, Reply, Report, SquareSet};
@@ -1077,7 +1077,34 @@ impl<T: Terminal> Play<T> {
     }
 }
 
-impl Play<Term> {
+impl<W: Wire> Play<Term<W>> {
+    /// This session as it stands, over the wire of a copy of its game.
+    pub fn fork(&self, link: W) -> Self {
+        Play {
+            term: self.term.fork(link),
+            memory: self.memory.clone(),
+            exec: self.exec.clone(),
+            names: self.names.clone(),
+            renderer: self.renderer.clone(),
+            fresh: self.fresh.clone(),
+            reported: self.reported,
+            last_square: self.last_square,
+            unnamed: self.unnamed.clone(),
+            landmarks: self.landmarks.clone(),
+            edges: self.edges.clone(),
+            answered: self.answered.clone(),
+            last: self.last.clone(),
+            nearby: self.nearby.clone(),
+        }
+    }
+
+    /// Types a recorded key and takes in the screen it leaves, as every action does.
+    pub fn replay(&mut self, key: u8) -> Result<(), LinkError> {
+        self.term.send(&[key])?;
+        self.memory.ingest(self.term.view());
+        Ok(())
+    }
+
     /// Brings a screen that was never completely drawn in step with the game (`Term::sync`) and dismisses the
     /// `--More--` pages it opens with, such as the game's welcome, keeping their messages for the next view.
     pub fn sync(&mut self) -> Result<(), LinkError> {
