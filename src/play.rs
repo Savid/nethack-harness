@@ -977,7 +977,7 @@ impl<T: Terminal> Play<T> {
         };
         if let Some(turn) = turn {
             let entities = &self.renderer.routes.entities;
-            self.names.follow(level, entities, &listed, turn);
+            self.names.follow(level, hero, entities, &listed, turn);
             self.names.unnamed(level, hero, entities, &mut self.unnamed);
         }
         let unnamed = std::mem::take(&mut self.unnamed);
@@ -1124,6 +1124,7 @@ fn refused_search(kind: Kind, outcome: &Outcome) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::glyphs::Shade;
     use crate::screen::View;
     use crate::testkit::{STATUS1, STATUS2, ScriptedTerm, map, screen, view};
     use crate::types::{COLS, Cell, Colour, Grid, MAP_ROWS, NoTime, NoTimeWhy, ROWS, Tracked};
@@ -1539,6 +1540,29 @@ mod tests {
             assert_eq!(looks, 1, "{name} then {then:?}: {text}");
             assert!(text.contains("d coyote 34,6 2 away"), "{text}");
         }
+        // And one beside the hero, whom it may hold by now, and one whose name told how it stood, seen again where
+        // it stood.
+        let beside = start().moved((6, 36), (6, 33), 2);
+        let then = vec![pet(), tracked(7, 6, 33, calm())];
+        let (looks, text) = game("jackal", was(), then, beside);
+        assert_eq!(looks, 1, "{text}");
+        assert!(text.contains("d coyote 33,6 adjacent l"), "{text}");
+        let mut names = Names::default();
+        let jackal = Entity {
+            pos: Pos::new(6, 36),
+            glyph: 'd',
+            shade: Shade::BRIGHT_BLUE,
+            kind: EntityKind::Monster,
+            pet: false,
+            statue: false,
+        };
+        let hero = Pos::new(6, 32);
+        names.looked_at(&jackal, &[was()], "jackal, meditating");
+        names.follow(1, hero, &[jackal], &[was()], 2);
+        assert_eq!(names.get(1, &jackal), None);
+        names.looked_at(&jackal, &[was()], "jackal");
+        names.follow(1, hero, &[jackal], &[was()], 2);
+        assert_eq!(names.get(1, &jackal), Some(("jackal", 2)));
         // Hallucinating, the game invents each name anew.
         let mut dream = near();
         dream.rows[23] = dream.rows[23].trim_end().to_owned() + " Hallu";

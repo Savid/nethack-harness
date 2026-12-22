@@ -70,7 +70,8 @@ impl Pos {
 }
 
 /// A monster as the terminal's server lists it: an id it keeps for as long as it lives, its square on the screen,
-/// and everything else the server says of it.
+/// and what else the server says of it: all a farlook's words depend on, whether the hero sees it among them, and
+/// neither its id nor its square.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tracked {
     pub id: i64,
