@@ -61,6 +61,9 @@ pub struct Action {
     pub unit: usize,
     /// How many of the keys are the repeated lead.
     pub lead: usize,
+    /// Whether a walk's steps go without the `m` prefix, so the game says what lies on each square and asks before
+    /// one it would, but where a monster other than the pet is drawn, which the prefix keeps a step from attacking.
+    pub bare: bool,
 }
 
 /// Which observations changed and ended an action, as bit flags: the status line other than turn, HP and Pw (or
@@ -665,7 +668,9 @@ impl Executor {
                 // swap applies. A wet route's step into water, or a lava route's into water or lava, keeps the
                 // prefix: it is how the game takes a deliberate move into known water or lava without its check.
                 let wet = action.wet && level.water(to) || action.lava && level.lava(to);
-                let plain = !wet && (level.guarded(to) || view.pet(to) && is_monster(view.ch(to)));
+                let drawn = is_monster(view.ch(to)) || view.ch(to) == 'I';
+                let plain =
+                    !wet && (level.guarded(to) || view.pet(to) && drawn || action.bare && !drawn);
                 buf = [b'm', key];
                 (&buf[usize::from(plain)..], Some((from, to, key, wet)))
             } else {
@@ -1160,6 +1165,7 @@ fn action(kind: Kind, keys: &[u8], steps: u32, target: Option<Pos>) -> Action {
         at: Vec::new(),
         unit: 1,
         lead: 0,
+        bare: false,
     }
 }
 
@@ -1180,6 +1186,7 @@ pub fn walk(kind: Kind, paths: &Paths, target: Pos, max_steps: u32, wet: bool) -
 pub fn steps(route: Vec<Pos>) -> Action {
     let mut walk = action(Kind::Travel, &[], route.len() as u32, route.last().copied());
     walk.route = route;
+    walk.bare = true;
     walk
 }
 
@@ -1383,6 +1390,7 @@ mod tests {
             lava: false,
             unit: 1,
             lead: 0,
+            bare: false,
             near: None,
             guard: Vec::new(),
         }

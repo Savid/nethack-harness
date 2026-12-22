@@ -1656,7 +1656,7 @@ mod tests {
         let walked = |play: &Play<ScriptedTerm>| -> Vec<String> {
             sent(play)
                 .into_iter()
-                .filter(|keys| keys.starts_with('m'))
+                .filter(|keys| "hjklyubnm".contains(&keys[..1]))
                 .collect()
         };
         let first = |reply: &Reply| reply.text.lines().next().unwrap().to_owned();
@@ -1667,7 +1667,7 @@ mod tests {
             at(4, 4, 403, "", None),
         ]);
         let reply = all.steps("lnj", None);
-        assert_eq!(walked(&all), ["ml", "mn", "mj"]);
+        assert_eq!(walked(&all), ["l", "n", "j"]);
         assert_eq!(
             first(&reply),
             "steps lnj: 3 steps, 3 turns, now at 4,4; done"
@@ -1678,7 +1678,7 @@ mod tests {
             at(3, 2, 401, "You hear a door open.", None),
         ]);
         let reply = told.steps("lll", None);
-        assert_eq!(walked(&told), ["ml"]);
+        assert_eq!(walked(&told), ["l"]);
         assert_eq!(
             first(&reply),
             "steps lll: 1 step, 1 turn, now at 3,2; stopped: a message appeared"
@@ -1689,13 +1689,17 @@ mod tests {
             at(4, 2, 402, "", Some((6, 2))),
         ]);
         let reply = met.steps("llll", Some(2));
-        assert_eq!(walked(&met), ["ml", "ml"]);
+        assert_eq!(walked(&met), ["l", "l"]);
         assert!(
             first(&reply)
                 .contains("2 steps, 2 turns, now at 4,2; stopped: a monster came within 2"),
             "{}",
             reply.text
         );
+        // A step onto a monster drawn there keeps the prefix that attacks nothing.
+        let mut onto = play(vec![at(2, 2, 400, "", Some((3, 2)))]);
+        onto.steps("l", None);
+        assert_eq!(walked(&onto), ["ml"]);
         // A step the game did not take ends it there, and a way off the map is not begun.
         let mut walled = play(vec![at(2, 2, 400, "", None)]);
         let reply = walled.steps("ll", None);

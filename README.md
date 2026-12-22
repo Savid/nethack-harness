@@ -52,7 +52,7 @@ nethack-harness [--dir D] [--json] [--socket PATH] COMMAND
 | `look` | Print the view. Reads the inventory with `i` unless the one held is from this turn, names monsters by farlook and reads underfoot with `:` when needed; uses no game time. |
 | `send [--guard TEXT]… [--at TEXT]… KEYS` | Type 1 to 256 bytes, then print the view with the prompts they passed. Keys stop before a prompt whose text contains a `--guard` text, and go only where an `--at` text says they belong. |
 | `go [--wet\|--lava\|--inland] [--near N] [--avoid X,Y]… TARGET` | Walk the shortest known route to `TARGET`, at most 64 steps, then print the view. `--wet` lets the route step into remembered water; `--lava` into remembered water and lava; `--inland` keeps it off every square beside remembered water. `--avoid X,Y` keeps the route out of a square. |
-| `steps [--near N] KEYS` | Walk the caller's own steps, 1 to 64 direction keys (`hjklyubn`), then print the view. It stops as a `go` walk does; no square of the way need have been seen, and none is routed around. |
+| `steps [--near N] KEYS` | Walk the caller's own steps, 1 to 64 direction keys (`hjklyubn`), then print the view. It stops as a `go` walk does; no square of the way need have been seen, and none is routed around. Its steps go without `go`'s `m` prefix, so the game says what lies on each square, but onto a monster drawn there. |
 | `rest [--near N] COUNT` | Search in place up to COUNT times (1 to 200), then print the view. |
 | `explore [--near N] LEGS` | Walk up to LEGS legs (1 to 30) of `go frontier`, then print the view. |
 | `fight DIR COUNT HP` | Attack toward `DIR` (one of `hjklyubn`) with `F` up to COUNT times (1 to 20), stopping once HP is at or below `HP` (0 to 9999), then print the view. |
