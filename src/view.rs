@@ -259,11 +259,23 @@ impl Names {
         self.stale.clear();
     }
 
-    /// The unnamed monsters in `entities`, nearest to `hero` first, at most `FARLOOKS`, written into `out`.
-    pub fn unnamed(&self, level: u16, hero: Pos, entities: &[Entity], out: &mut Vec<Entity>) {
+    /// The unnamed monsters in `entities` where none of `known` stands, nearest to `hero` first, at most `FARLOOKS`,
+    /// written into `out`.
+    pub fn unnamed(
+        &self,
+        level: u16,
+        hero: Pos,
+        entities: &[Entity],
+        known: &[Tracked],
+        out: &mut Vec<Entity>,
+    ) {
         out.clear();
         out.extend_from_slice(entities);
-        out.retain(|entity| nameable(entity) && self.get(level, entity).is_none());
+        out.retain(|entity| {
+            nameable(entity)
+                && self.get(level, entity).is_none()
+                && !known.iter().any(|m| m.pos == entity.pos)
+        });
         out.sort_by_key(|entity| entity.pos.chebyshev(hero));
         out.truncate(FARLOOKS);
     }
@@ -1172,7 +1184,7 @@ mod tests {
         let mut names = Names::default();
         names.insert(1, &entities[11], "jackal", 1);
         let mut out = Vec::new();
-        names.unnamed(1, hero, &entities, &mut out);
+        names.unnamed(1, hero, &entities, &[], &mut out);
         assert_eq!(out.len(), FARLOOKS);
         assert_eq!(out[0].pos, Pos::new(10, 50));
         assert!(

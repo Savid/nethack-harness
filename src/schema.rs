@@ -15,6 +15,10 @@ pub fn schema() -> Value {
         "type": "integer", "minimum": 1, "maximum": NEAR_MAX,
         "description": "Only a monster arriving within this many squares of the hero stops it; without it, a monster coming into view anywhere does.",
     });
+    let names = json!({
+        "type": "boolean", "default": true,
+        "description": "false names no monster by farlook after the command, for a caller that knows them by other means.",
+    });
     let directions: Vec<String> = DIRECTIONS.chars().map(String::from).collect();
     let map_rows = |what: &str| {
         json!({
@@ -27,7 +31,7 @@ pub fn schema() -> Value {
         command(
             "look",
             "Print the view. Reads the inventory unless the one held is from this turn, names monsters by farlook and reads underfoot when needed; uses no game time.",
-            json!({}),
+            json!({"names": names}),
             &[],
         ),
         command(
@@ -56,6 +60,7 @@ pub fn schema() -> Value {
                     "items": {"type": "string", "minLength": 1, "maxLength": GUARD_MAX, "pattern": "^[ -~]*$"},
                     "description": "Where these keys belong: a text of the prompt they answer, or what the game waits for (play, more, menu, item, direction, choice, text, position, spell). No key is sent anywhere else, so an answer for a prompt that never opened does not run as commands.",
                 },
+                "names": names,
             }),
             &["keys"],
         ),
@@ -72,6 +77,7 @@ pub fn schema() -> Value {
                     "description": "wet lets the route step into remembered water; lava into remembered water and lava; inland keeps it off every square beside remembered water.",
                 },
                 "near": near,
+                "names": names,
                 "avoid": {
                     "type": "array", "maxItems": AVOID_MAX, "items": {"type": "string"},
                     "description": "Squares as x,y the route must not enter, such as a monster's reach, a row of trap doors or a crowded stair. The target itself is never avoided. With no route around them the walk is refused and says so, rather than taking one through them.",
@@ -85,6 +91,7 @@ pub fn schema() -> Value {
             json!({
                 "keys": {"type": "string", "minLength": 1, "maxLength": STEPS_MAX, "pattern": format!("^[{DIRECTIONS}]*$"), "description": "A direction key a step, as in fight."},
                 "near": near,
+                "names": names,
             }),
             &["keys"],
         ),
@@ -94,6 +101,7 @@ pub fn schema() -> Value {
             json!({
                 "count": {"type": "integer", "minimum": 1, "maximum": REST_MAX},
                 "near": near,
+                "names": names,
             }),
             &["count"],
         ),
@@ -103,6 +111,7 @@ pub fn schema() -> Value {
             json!({
                 "count": {"type": "integer", "minimum": 1, "maximum": LEGS_MAX, "description": "Legs to walk at most."},
                 "near": near,
+                "names": names,
             }),
             &["count"],
         ),
@@ -113,6 +122,7 @@ pub fn schema() -> Value {
                 "direction": {"type": "string", "enum": directions, "description": "h west, j south, k north, l east, y north-west, u north-east, b south-west, n south-east."},
                 "count": {"type": "integer", "minimum": 1, "maximum": SWINGS_MAX, "description": "Attacks to make at most."},
                 "hp": {"type": "integer", "minimum": 0, "maximum": HP_MAX, "description": "Stop once HP is at or below this."},
+                "names": names,
             }),
             &["direction", "count", "hp"],
         ),

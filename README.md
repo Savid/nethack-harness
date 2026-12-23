@@ -294,7 +294,10 @@ that takes game time comes last in the repetition or just before an Escape. Twen
 `keys` uses the escape syntax above. Each command takes exactly its own fields: `send` requires `keys` and takes an
 optional `repeat`, `guard` and `at`, `go` requires `target` (at most 64 bytes) and takes an optional `ground` (`"dry"`, `"wet"` as
 `go --wet`, `"lava"` as `go --lava` or `"inland"` as `go --inland`) and `avoid` (up to 1680 squares as `x,y`, every square of the map), `steps` requires `keys` (1 to 64 direction keys), `rest` requires `count` (1 to 200), `explore` requires `count` (legs, 1
-to 30), `go`, `steps`, `rest` and `explore` take an optional `near` (1 to 80, as `--near`), `fight` requires `direction`,
+to 30), `go`, `steps`, `rest` and `explore` take an optional `near` (1 to 80, as `--near`), every command but `learn` and
+`stop` takes an optional `names` (`false` names no monster by farlook after it, for a caller that knows them by the
+server's own list; only a monster's glyph where that list has none is still looked at, as a statue or a blank square
+of stone is), `fight` requires `direction`,
 `count` (attacks, 1 to 20) and `hp` (0 to 9999), `learn` requires `rows` and `colours`, and any other field is
 refused with code 64. `nethack-harness schema` prints each command's fields as JSON Schema, and `nethack-harness
 request JSON` sends such an object through the client. `rows` and `colours` are each 21 strings of 80 printable ASCII

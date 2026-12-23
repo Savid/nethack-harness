@@ -6,7 +6,7 @@ use crate::glyphs::{
 };
 use crate::level::{Inspection, Level, Plus, plus_kind};
 use crate::screen::{EndKind, MenuEntry, Phase, View, byte_at, strip_more};
-use crate::types::{End, Inventory, MAP_SQUARES, Pos};
+use crate::types::{End, Inventory, MAP_SQUARES, Pos, Tracked};
 
 /// Messages kept for the view.
 pub const MESSAGES: usize = 20;
@@ -631,6 +631,21 @@ impl Memory {
                         .neighbours()
                         .any(|(_, p)| level.observed(p) == Some(opposite)))
         })
+    }
+
+    /// Remembers the hero's pet by what the server lists it as.
+    pub fn know_pet(&mut self, monster: &Tracked) {
+        if monster.state.get("tame").and_then(|t| t.as_i64()) > Some(0) {
+            for name in ["name", "given"] {
+                self.remember_pet(
+                    monster
+                        .state
+                        .get(name)
+                        .and_then(|n| n.as_str())
+                        .unwrap_or(""),
+                );
+            }
+        }
     }
 
     fn remember_pet(&mut self, name: &str) {

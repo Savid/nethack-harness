@@ -5,7 +5,7 @@
 //! Request: `{"cmd": "look"|"send"|"go"|"rest"|"explore"|"fight"|"learn"|"stop", "keys"?: str, "repeat"?: {"keys": str,
 //! "times": u32}, "guard"?: [str], "at"?: [str],
 //! "target"?: str, "ground"?: "dry"|"wet"|"inland", "direction"?: str, "count"?: u32, "hp"?: u32, "near"?: int,
-//! "rows"?: [str], "colours"?: [str]}`; `keys` uses the escape syntax `\e \r \n \t \\ \xHH`. `schema` describes
+//! "names"?: bool, "rows"?: [str], "colours"?: [str]}`; `keys` uses the escape syntax `\e \r \n \t \\ \xHH`. `schema` describes
 //! each command's request. Reply: `{"code": int, "text": str, "facts": {…}}`.
 
 use std::fs::{File, OpenOptions, Permissions};
@@ -80,12 +80,13 @@ impl Cmd {
     /// The request fields the command takes.
     pub fn takes(self) -> &'static [&'static str] {
         match self {
-            Cmd::Look | Cmd::Stop => &[],
-            Cmd::Send => &["keys", "repeat", "guard", "at"],
-            Cmd::Go => &["target", "ground", "near", "avoid"],
-            Cmd::Steps => &["keys", "near"],
-            Cmd::Rest | Cmd::Explore => &["count", "near"],
-            Cmd::Fight => &["direction", "count", "hp"],
+            Cmd::Stop => &[],
+            Cmd::Look => &["names"],
+            Cmd::Send => &["keys", "repeat", "guard", "at", "names"],
+            Cmd::Go => &["target", "ground", "near", "avoid", "names"],
+            Cmd::Steps => &["keys", "near", "names"],
+            Cmd::Rest | Cmd::Explore => &["count", "near", "names"],
+            Cmd::Fight => &["direction", "count", "hp", "names"],
             Cmd::Learn => &["rows", "colours"],
         }
     }
@@ -113,7 +114,7 @@ fn avoided(squares: &[String]) -> Result<SquareSet, String> {
 }
 
 /// One request line: `keys` and optionally `repeat`, `guard` and `at` for `send`, `target` and optionally `ground` for `go`, `count`
-/// for `rest` and `explore`, `keys` for `steps`, optionally `near` for `go`, `steps`, `rest` and `explore`, `direction`, `count` and `hp` for
+/// for `rest` and `explore`, `keys` for `steps`, optionally `near` for `go`, `steps`, `rest` and `explore`, `names` for all of these and `look`, `direction`, `count` and `hp` for
 /// `fight`, and `rows` and `colours` for `learn`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -141,6 +142,9 @@ pub struct Request {
     pub near: Option<u8>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub avoid: Option<Vec<String>>,
+    /// Whether farlook names the monsters in view after the command, which it does when this is left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub names: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rows: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -210,6 +214,7 @@ pub fn check(request: &Request) -> Result<Checked<'_>, String> {
         ("hp", request.hp.is_some()),
         ("near", request.near.is_some()),
         ("avoid", request.avoid.is_some()),
+        ("names", request.names.is_some()),
         ("rows", request.rows.is_some()),
         ("colours", request.colours.is_some()),
     ];
@@ -531,6 +536,7 @@ pub fn handle<W: Wire>(play: &mut Play<Term<W>>, request: &Request) -> (Reply, b
         Err(why) => return (Reply::message(ExitCode::Usage, why), false),
     };
     play.term_mut().deadline(Instant::now() + COMMAND_TIME);
+    play.naming(request.names.unwrap_or(true));
     let reply = match (play.sync(), command) {
         (Err(e), _) => Reply::message(e.code(), e.to_string()),
         (Ok(()), Checked::Look) => play.look(),
@@ -758,7 +764,7 @@ mod tests {
         go.rows = rows("", MAP_ROWS);
         assert_eq!(
             check(&go).unwrap_err(),
-            "go takes only target, ground, near and avoid"
+            "go takes only target, ground, near, avoid and names"
         );
     }
 
@@ -787,7 +793,7 @@ mod tests {
         explore.target = Some("frontier".to_owned());
         assert_eq!(
             check(&explore).unwrap_err(),
-            "explore takes only count and near"
+            "explore takes only count, near and names"
         );
 
         let fight = |direction: &str, count: u32, hp: u32| Request {
@@ -822,7 +828,7 @@ mod tests {
                     near: Some(2),
                     ..fight("h", 5, 8)
                 },
-                "takes only direction, count and hp",
+                "takes only direction, count, hp and names",
             ),
         ] {
             let refused = check(&bad).unwrap_err();
@@ -906,7 +912,7 @@ mod tests {
         go.count = Some(1);
         assert_eq!(
             check(&go).unwrap_err(),
-            "go takes only target, ground, near and avoid"
+            "go takes only target, ground, near, avoid and names"
         );
         let mut rest = request(Cmd::Rest);
         for (count, ok) in [
@@ -921,7 +927,7 @@ mod tests {
         }
         let mut look = request(Cmd::Look);
         look.keys = Some("x".to_owned());
-        assert_eq!(check(&look).unwrap_err(), "look takes no arguments");
+        assert_eq!(check(&look).unwrap_err(), "look takes only names");
         let mut look = request(Cmd::Look);
         look.near = Some(3);
         assert!(check(&look).is_err());
@@ -930,12 +936,15 @@ mod tests {
         send.ground = Some(Ground::Wet);
         assert_eq!(
             check(&send).unwrap_err(),
-            "send takes only keys, repeat, guard and at"
+            "send takes only keys, repeat, guard, at and names"
         );
         let mut rest = request(Cmd::Rest);
         rest.count = Some(1);
         rest.ground = Some(Ground::Dry);
-        assert_eq!(check(&rest).unwrap_err(), "rest takes only count and near");
+        assert_eq!(
+            check(&rest).unwrap_err(),
+            "rest takes only count, near and names"
+        );
         rest.ground = None;
         for (near, ok) in [
             (Some(0), false),
@@ -958,7 +967,7 @@ mod tests {
         send.ground = None;
         assert_eq!(
             check(&send).unwrap_err(),
-            "send takes only keys, repeat, guard and at"
+            "send takes only keys, repeat, guard, at and names"
         );
     }
 }

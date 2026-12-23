@@ -507,7 +507,7 @@ fn the_socket_api_answers_one_line_per_connection() {
     assert!(reply.contains("\"code\":64"), "{reply}");
     let bad = ask("{\"cmd\":\"look\",\"keys\":\"x\"}\n");
     assert_eq!(bad["code"], 64);
-    assert_eq!(bad["text"], "look takes no arguments");
+    assert_eq!(bad["text"], "look takes only names");
     assert_eq!(ask("not json\n")["code"], 64);
     let learn = |rows: usize| {
         let mut told = vec![" ".repeat(80); rows];
