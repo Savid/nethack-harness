@@ -35,7 +35,7 @@ pub struct Play<T: Terminal> {
     memory: Memory,
     exec: Executor,
     names: Names,
-    /// Whether a command leaves the monsters in view as they are, with the names they have.
+    /// Whether a command names no monster that the server lists.
     nameless: bool,
     renderer: Renderer,
     fresh: Vec<String>,
@@ -1000,12 +1000,10 @@ impl<T: Terminal> Play<T> {
     /// Names each monster in view by farlook. A name is kept while the monster stays on its square looking the
     /// same, and follows it where the server's list shows it is the one looked at before, only its square
     /// changed; any other that moved or arrived is looked at again, nearest first, at most `FARLOOKS` per look.
-    /// Hallucinating, every name is the game's own invention, so none follows.
+    /// Hallucinating, every name is the game's own invention, so none follows. For a caller that wants no names only
+    /// what the server lists no monster under is looked at: a statue, or a blank square that is only stone.
     fn name_monsters(&mut self) {
         self.keep_visible_names();
-        if self.nameless {
-            return;
-        }
         let view = self.term.view();
         let (Some(level), Some(hero)) = (self.memory.current().map(|level| level.id), view.hero)
         else {
@@ -1014,19 +1012,27 @@ impl<T: Terminal> Play<T> {
         let turn = view.status.turn;
         let hallucinating = view.cond.contains(HALLU);
         let entities = &self.renderer.routes.entities;
-        self.names.unnamed(level, hero, entities, &mut self.unnamed);
-        if self.unnamed.is_empty() {
+        self.names
+            .unnamed(level, hero, entities, &[], &mut self.unnamed);
+        if self.unnamed.is_empty() || self.nameless && hallucinating {
             return;
         }
         let listed = if hallucinating {
-            Vec::new()
+            None
         } else {
-            self.term.monsters().unwrap_or_default()
+            self.term.monsters()
         };
+        if self.nameless {
+            let Some(listed) = &listed else { return };
+            listed.iter().for_each(|m| self.memory.know_pet(m));
+        }
+        let listed = listed.unwrap_or_default();
+        let known = if self.nameless { &listed[..] } else { &[] };
         if let Some(turn) = turn {
             let entities = &self.renderer.routes.entities;
             self.names.follow(level, hero, entities, &listed, turn);
-            self.names.unnamed(level, hero, entities, &mut self.unnamed);
+            self.names
+                .unnamed(level, hero, entities, known, &mut self.unnamed);
         }
         let unnamed = std::mem::take(&mut self.unnamed);
         for entity in &unnamed {
@@ -1781,6 +1787,27 @@ mod tests {
         let reply = game.look();
         assert_eq!(farlooks(&game), looked + 2, "{reply:?}");
         assert!(!reply.text.contains("looked T:1) 37"));
+    }
+
+    #[test]
+    fn a_caller_that_wants_no_names_has_only_what_the_server_does_not_list_looked_at() {
+        // A jackal's statue in a doorway shut the way through, and `fight` struck it.
+        let room = [" --------- ", " |.@d.d..| ", " --------- "];
+        let look = |said: &str| map(said, &room, 2, 3);
+        let mut game = play(vec![
+            look(""),
+            look("Pick a monster, object or location."),
+            look("d        a statue of a jackal"),
+            look(""),
+        ]);
+        let pet = serde_json::json!({"name": "little dog", "given": "Hachi", "tame": 9});
+        game.term.monsters = Some(vec![tracked(7, 2, 6, pet)]);
+        game.memory.hold_inventory(Some(400));
+        game.naming(false);
+        let text = game.look().text;
+        assert_eq!(farlooks(&game), 1, "{text}");
+        assert!(text.contains("monsters: d 6,2 3 away\n"), "{text}");
+        assert!(game.memory.about_pet("You swap places with Hachi."));
     }
 
     #[test]
