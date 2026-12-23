@@ -35,6 +35,8 @@ pub struct Play<T: Terminal> {
     memory: Memory,
     exec: Executor,
     names: Names,
+    /// Whether a command leaves the monsters in view as they are, with the names they have.
+    nameless: bool,
     renderer: Renderer,
     fresh: Vec<String>,
     reported: u64,
@@ -80,6 +82,7 @@ impl<T: Terminal> Play<T> {
             memory: Memory::default(),
             exec: Executor::default(),
             names: Names::default(),
+            nameless: false,
             renderer: Renderer::default(),
             fresh: Vec::new(),
             reported: 0,
@@ -91,6 +94,11 @@ impl<T: Terminal> Play<T> {
             last: None,
             nearby: Vec::new(),
         }
+    }
+
+    /// Says whether the commands from here on name the monsters in view by farlook.
+    pub fn naming(&mut self, on: bool) {
+        self.nameless = !on;
     }
 
     pub fn term_mut(&mut self) -> &mut T {
@@ -995,6 +1003,9 @@ impl<T: Terminal> Play<T> {
     /// Hallucinating, every name is the game's own invention, so none follows.
     fn name_monsters(&mut self) {
         self.keep_visible_names();
+        if self.nameless {
+            return;
+        }
         let view = self.term.view();
         let (Some(level), Some(hero)) = (self.memory.current().map(|level| level.id), view.hero)
         else {
@@ -1085,6 +1096,7 @@ impl<W: Wire> Play<Term<W>> {
             memory: self.memory.clone(),
             exec: self.exec.clone(),
             names: self.names.clone(),
+            nameless: self.nameless,
             renderer: self.renderer.clone(),
             fresh: self.fresh.clone(),
             reported: self.reported,
@@ -1676,10 +1688,18 @@ mod tests {
             "monsters: d tame little dog (looked T:1) 32,5 adjacent k; d jackal (looked T:1) 37,6 5 away"
         ));
         assert_eq!(sent(&game).len(), before);
-        // To 34,6, 2 squares from the hero, it is looked at again, and a look that names it otherwise says the
-        // carried name was stale.
-        let mut game = named();
+        // To 34,6, 2 squares from the hero, it is looked at again, but not by a caller that wants no names.
         let near = start().moved((6, 36), (6, 34), 2);
+        let mut game = named();
+        game.term.views = vec![near.view()];
+        game.memory.hold_inventory(Some(2));
+        game.naming(false);
+        let looked = farlooks(&game);
+        let reply = game.look();
+        assert_eq!(farlooks(&game), looked);
+        assert!(reply.text.contains("d 34,6 2 away"));
+        // A look that names it otherwise says the carried name was stale.
+        let mut game = named();
         let mut views = vec![near.view()];
         views.extend(farlook_on(&near, "coyote"));
         views.push(near.view());
