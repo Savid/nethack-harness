@@ -316,8 +316,14 @@ impl View {
         if self.prompt {
             return None;
         }
-        // The tty leaves the cursor on the hero, whatever its symbol.
-        if !self.ch(cursor).is_whitespace() {
+        // The tty leaves the cursor on the hero, whatever its symbol. A hero that cannot see itself is drawn as what it stands on,
+        // and the air of these two Planes is blank.
+        let air = || {
+            matches!(self.status.location.as_deref(), Some("Air" | "Water"))
+                && cursor.on_map()
+                && !self.asking
+        };
+        if !self.ch(cursor).is_whitespace() || air() {
             return Some(cursor);
         }
         // A cursor on the message line means a question is open.
@@ -1204,6 +1210,15 @@ mod tests {
         let blank = testkit::view(&scr("", &[]), 0, 0);
         assert_eq!(blank.hero, None);
         assert_eq!(blank.phase(), Phase::Unknown);
+    }
+
+    /// Copies of races stood still on the Planes of Air and Water: every fight and walk was refused, as if a prompt were open.
+    #[test]
+    fn a_hero_that_cannot_see_itself_in_the_air_is_at_the_cursor() {
+        let mut lines = scr("", &["", " @  E"]);
+        lines[ROWS - 1] = "Air $:0 HP:110(205) Pw:85(85) AC:-29 Xp:24 T:388".to_owned();
+        let v = testkit::view(&lines, 2, 7);
+        assert_eq!((v.hero, v.phase()), (Some(Pos::new(2, 7)), Phase::Play));
     }
 
     #[test]
